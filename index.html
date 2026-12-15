@@ -1,0 +1,3174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head> 
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spiro: generative visuals by BugVictim</title>
+    <meta name="description" content="Full-screen generative visuals by BugVictim, drawn live in your browser. It never draws the same thing twice.">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: black;
+        }
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        #fogCanvas {
+            z-index: 1; /* Background layer */
+        }
+        #shapesCanvas {
+            z-index: 2; /* Hidden source for the WebGL ripple pass */
+            opacity: 0;
+            pointer-events: none;
+        }
+        #rippleCanvas {
+            z-index: 2; /* Visible water-ripple result */
+            pointer-events: none;
+        }
+#fullscreenButton {
+            position: fixed;
+            top: 12px;
+            right: 12px;
+            z-index: 4;
+            padding: 8px 12px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 6px;
+            background: rgba(0, 0, 0, 0.55);
+            color: white;
+            font: 14px Arial, sans-serif;
+            cursor: pointer;
+        }
+        #fullscreenButton:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+        #fullscreenButton.hidden,
+        #aboutButton.hidden {
+            display: none;
+        }
+        #aboutButton {
+            position: fixed;
+            top: 12px;
+            right: 112px;
+            z-index: 4;
+            padding: 8px 12px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 6px;
+            background: rgba(0, 0, 0, 0.55);
+            color: white;
+            font: 14px Arial, sans-serif;
+            cursor: pointer;
+        }
+        #aboutButton:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+        #about {
+            width: 440px;
+            max-width: calc(100vw - 80px);
+            padding: 24px 28px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            font: 15px/1.55 Arial, sans-serif;
+        }
+        #about::backdrop {
+            background: transparent;
+        }
+        #about h2 {
+            margin: 0 0 12px 0;
+            font-size: 20px;
+        }
+        #about p {
+            margin: 0 0 12px 0;
+        }
+        #about a {
+            color: white;
+        }
+        #about button {
+            padding: 8px 14px;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 6px;
+            background: transparent;
+            color: white;
+            font: 14px Arial, sans-serif;
+            cursor: pointer;
+        }
+        #about button:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+        #secretPanel {
+            position: fixed;
+            top: 12px;
+            left: 12px;
+            z-index: 5;
+            width: 320px;
+            max-width: calc(100vw - 24px);
+            max-height: calc(100vh - 24px);
+            overflow-y: auto;
+            padding: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.72);
+            color: white;
+            font: 13px Arial, sans-serif;
+            display: none;
+        }
+        #secretPanel.visible {
+            display: block;
+        }
+        #secretPanel h3 {
+            margin: 0 0 8px 0;
+            font: 600 14px Arial, sans-serif;
+        }
+        #secretPanel .panelHint {
+            margin: 0 0 10px 0;
+            opacity: 0.7;
+            font-size: 12px;
+        }
+        #secretPanel .sliderRow {
+            margin: 8px 0;
+        }
+        #secretPanel .sliderHeader {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 4px;
+        }
+        #secretPanel label {
+            display: block;
+        }
+        #secretPanel .value {
+            opacity: 0.85;
+            min-width: 48px;
+            text-align: right;
+        }
+        #secretPanel input[type="range"] {
+            width: 100%;
+        }
+        #secretPanel .sectionTitle {
+            margin: 12px 0 6px 0;
+            padding-top: 8px;
+            border-top: 1px solid rgba(255, 255, 255, 0.14);
+            font: 600 13px Arial, sans-serif;
+            opacity: 0.9;
+        }
+    </style>
+</head>
+<body>
+    <!-- Background Fog Canvas -->
+    <canvas id="fogCanvas"></canvas>
+    <!-- Hidden source Shapes Canvas -->
+    <canvas id="shapesCanvas"></canvas>
+    <!-- WebGL water-ripple result -->
+    <canvas id="rippleCanvas"></canvas>
+<button id="aboutButton" type="button">About</button>
+<button id="fullscreenButton" type="button">Full screen</button>
+
+    <dialog id="about" aria-labelledby="aboutTitle">
+        <h2 id="aboutTitle">Spiro, by BugVictim</h2>
+        <p>Generated live in your browser by my own code. It never draws the same thing twice.</p>
+        <p>Free to watch and free to use, at home, on streams, at parties or at events.</p>
+        <p>If you use it at a commercial event, give me a visible credit: “Visuals by BugVictim” on the screen, a poster or the event page.</p>
+        <p>Visuals © BugVictim. More of my work, and a way to reach me: <a href="https://bug-victim.itch.io/" target="_blank" rel="noopener">bug-victim.itch.io</a></p>
+        <form method="dialog"><button>Close</button></form>
+    </dialog>
+
+    <script>
+        // Everything here moves a fixed amount per frame, tuned on a 60 Hz screen. This holds it
+        // to 60 steps a second on faster screens, so it runs at the same speed everywhere.
+        (() => {
+            const nextFrame = window.requestAnimationFrame.bind(window);
+            const STEP = 1000 / 60;
+            let waiting = [], last = null, owed = STEP;
+
+            function tick(time) {
+                nextFrame(tick);
+                if (last !== null) owed = Math.min(owed + time - last, STEP * 2);
+                last = time;
+                if (owed < STEP - 2) return;
+                owed -= STEP;
+
+                const run = waiting;
+                waiting = [];
+                for (const callback of run) callback(time);
+            }
+            nextFrame(tick);
+
+            let id = 0;
+            window.requestAnimationFrame = callback => {
+                waiting.push(callback);
+                return ++id;
+            };
+        })();
+    </script>
+
+
+    <div id="secretPanel" aria-label="Blur and turbulence controls">
+        <h3>Blur controls</h3>
+        <p class="panelHint">Press <strong>`</strong> to hide/show this panel.</p>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="blurRadiusSlider">Blur radius</label>
+                <span class="value" id="blurRadiusValue"></span>
+            </div>
+            <input id="blurRadiusSlider" type="range" min="0.20" max="3.00" step="0.05" value="1.35">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="centerHoldSlider">Clear-centre end</label>
+                <span class="value" id="centerHoldValue"></span>
+            </div>
+            <input id="centerHoldSlider" type="range" min="0.00" max="0.40" step="0.01" value="0.18">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="midPointSlider">Mid point</label>
+                <span class="value" id="midPointValue"></span>
+            </div>
+            <input id="midPointSlider" type="range" min="0.20" max="0.75" step="0.01" value="0.42">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="midStrengthSlider">Mid strength</label>
+                <span class="value" id="midStrengthValue"></span>
+            </div>
+            <input id="midStrengthSlider" type="range" min="0.00" max="0.40" step="0.01" value="0.08">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="outerPointSlider">Outer point</label>
+                <span class="value" id="outerPointValue"></span>
+            </div>
+            <input id="outerPointSlider" type="range" min="0.45" max="0.98" step="0.01" value="0.70">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="outerStrengthSlider">Outer strength</label>
+                <span class="value" id="outerStrengthValue"></span>
+            </div>
+            <input id="outerStrengthSlider" type="range" min="0.00" max="0.70" step="0.01" value="0.24">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="edgeStrengthSlider">Edge strength</label>
+                <span class="value" id="edgeStrengthValue"></span>
+            </div>
+            <input id="edgeStrengthSlider" type="range" min="0.00" max="1.00" step="0.01" value="0.78">
+        </div>
+
+        <div class="sectionTitle">Swimming-pool ripples</div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleStrengthSlider">Ripple strength</label>
+                <span class="value" id="rippleStrengthValue"></span>
+            </div>
+            <input id="rippleStrengthSlider" type="range" min="0.0" max="30.0" step="0.5" value="14.5">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleWavelengthSlider">Wavelength</label>
+                <span class="value" id="rippleWavelengthValue"></span>
+            </div>
+            <input id="rippleWavelengthSlider" type="range" min="20" max="300" step="5" value="165">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleSpeedSlider">Wave speed</label>
+                <span class="value" id="rippleSpeedValue"></span>
+            </div>
+            <input id="rippleSpeedSlider" type="range" min="0.00" max="4.00" step="0.05" value="1.80">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleCountSlider">Wave count</label>
+                <span class="value" id="rippleCountValue"></span>
+            </div>
+            <input id="rippleCountSlider" type="range" min="1" max="6" step="1" value="6">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleSpreadSlider">Direction spread</label>
+                <span class="value" id="rippleSpreadValue"></span>
+            </div>
+            <input id="rippleSpreadSlider" type="range" min="0" max="180" step="5" value="115">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="rippleNoiseSlider">Surface irregularity</label>
+                <span class="value" id="rippleNoiseValue"></span>
+            </div>
+            <input id="rippleNoiseSlider" type="range" min="0.00" max="1.50" step="0.05" value="0.95">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="globalContrastSlider">Global contrast</label>
+                <span class="value" id="globalContrastValue"></span>
+            </div>
+            <input id="globalContrastSlider" type="range" min="1.00" max="1.50" step="0.01" value="1.20">
+        </div>
+
+        <div class="sectionTitle">Motion</div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="vanishingDriftSlider">Vanishing-point drift</label>
+                <span class="value" id="vanishingDriftValue"></span>
+            </div>
+            <input id="vanishingDriftSlider" type="range" min="0.00" max="12.00" step="0.25" value="7.00">
+        </div>
+
+        <div class="sectionTitle">Compositing moods</div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="moodStrengthSlider">Mood strength</label>
+                <span class="value" id="moodStrengthValue"></span>
+            </div>
+            <input id="moodStrengthSlider" type="range" min="0" max="100" step="1" value="70">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="moodLengthSlider">Mood length</label>
+                <span class="value" id="moodLengthValue"></span>
+            </div>
+            <input id="moodLengthSlider" type="range" min="1" max="16" step="1" value="13">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label>Current mood</label>
+                <span class="value" id="currentMoodValue">—</span>
+            </div>
+        </div>
+
+        <div class="sectionTitle">Hue offset drift</div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label for="hueOffsetSpeedSlider">Offset drift speed</label>
+                <span class="value" id="hueOffsetSpeedValue"></span>
+            </div>
+            <input id="hueOffsetSpeedSlider" type="range" min="0.00" max="60.00" step="0.50" value="10.0">
+        </div>
+
+        <div class="sliderRow">
+            <div class="sliderHeader">
+                <label>Current hue offset</label>
+                <span class="value" id="currentHueOffsetValue"></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shapes Script -->
+    <script>
+        // Get references to the canvases and their contexts
+        const shapesCanvas = document.getElementById('shapesCanvas');
+        const shapesCtx = shapesCanvas.getContext('2d');
+
+        const rippleCanvas = document.getElementById('rippleCanvas');
+const fogCanvas = document.getElementById('fogCanvas');
+        const fogCtx = fogCanvas.getContext('2d');
+
+        // Create the offscreen and mask canvases as global elements
+        const shapesOffscreenCanvas = document.createElement('canvas');
+        const shapesOffscreenCtx = shapesOffscreenCanvas.getContext('2d');
+
+        const maskCanvas = document.createElement('canvas');
+        const maskCtx = maskCanvas.getContext('2d');
+
+        const compositeCanvas = document.createElement('canvas');
+        const compositeCtx = compositeCanvas.getContext('2d');
+
+        const negativeMaskCompositeCanvas = document.createElement('canvas');
+        const negativeMaskCompositeCtx =
+            negativeMaskCompositeCanvas.getContext('2d');
+
+        // One subtle outward blur. The working buffers stay at half
+        // resolution, then we blend one blurred copy back over the sharp
+        // version with a radial gradient so the blur increases gently
+        // towards the outside.
+        const BLUR_BUFFER_SCALE = 0.5;
+        let blurPassRadius = 1.35;
+
+        const blurSettings = {
+            centerHold: 0.18,
+            midPoint: 0.42,
+            midStrength: 0.08,
+            outerPoint: 0.70,
+            outerStrength: 0.24,
+            edgeStrength: 0.78
+        };
+
+        const rippleSettings = {
+            strength: 14.5,
+            wavelength: 165.0,
+            speed: 1.80,
+            waveCount: 6,
+            directionSpread: 115.0,
+            noiseAmount: 0.95,
+            contrast: 1.20
+        };
+
+
+        const motionSettings = {
+            vanishingPointDrift: 7.0
+        };
+
+        const compositingMoodSettings = {
+            strength: 70,
+            length: 13
+        };
+
+        const hueOffsetSettings = {
+            min: 135.0,
+            max: 215.0,
+            speed: 10.0,
+            current: 136.5,
+            direction: 1
+        };
+
+        let previousUpdateTimestamp = null;
+
+        const blurShapesTempCanvas = document.createElement('canvas');
+        const blurShapesTempCtx = blurShapesTempCanvas.getContext('2d');
+
+        const blurMaskTempCanvas = document.createElement('canvas');
+        const blurMaskTempCtx = blurMaskTempCanvas.getContext('2d');
+
+        const radialBlendCanvas = document.createElement('canvas');
+        const radialBlendCtx = radialBlendCanvas.getContext('2d');
+
+        const radialMaskCanvas = document.createElement('canvas');
+        const radialMaskCtx = radialMaskCanvas.getContext('2d');
+
+        function clamp(value, min, max) {
+            return Math.max(min, Math.min(max, value));
+        }
+
+        function sanitiseBlurSettings() {
+            blurSettings.centerHold = clamp(
+                blurSettings.centerHold,
+                0,
+                0.9
+            );
+            blurSettings.midPoint = clamp(
+                blurSettings.midPoint,
+                blurSettings.centerHold + 0.05,
+                0.95
+            );
+            blurSettings.outerPoint = clamp(
+                blurSettings.outerPoint,
+                blurSettings.midPoint + 0.05,
+                0.99
+            );
+            blurSettings.midStrength = clamp(
+                blurSettings.midStrength,
+                0,
+                1
+            );
+            blurSettings.outerStrength = clamp(
+                blurSettings.outerStrength,
+                0,
+                1
+            );
+            blurSettings.edgeStrength = clamp(
+                blurSettings.edgeStrength,
+                0,
+                1
+            );
+            blurPassRadius = clamp(blurPassRadius, 0, 10);
+        }
+
+        function buildRadialBlurMask() {
+            const width = radialMaskCanvas.width;
+            const height = radialMaskCanvas.height;
+            const centerX = width / 2;
+            const centerY = height / 2;
+            const outerRadius = Math.hypot(centerX, centerY);
+
+            sanitiseBlurSettings();
+
+            const gradient = radialMaskCtx.createRadialGradient(
+                centerX,
+                centerY,
+                outerRadius * 0.08,
+                centerX,
+                centerY,
+                outerRadius
+            );
+
+            // Keep the centre almost unchanged, then let the blur
+            // contribution build gradually towards the outside.
+            gradient.addColorStop(0.00, 'rgba(255,255,255,0.00)');
+            gradient.addColorStop(
+                blurSettings.centerHold,
+                'rgba(255,255,255,0.02)'
+            );
+            gradient.addColorStop(
+                blurSettings.midPoint,
+                `rgba(255,255,255,${blurSettings.midStrength.toFixed(3)})`
+            );
+            gradient.addColorStop(
+                blurSettings.outerPoint,
+                `rgba(255,255,255,${blurSettings.outerStrength.toFixed(3)})`
+            );
+            gradient.addColorStop(
+                1.00,
+                `rgba(255,255,255,${blurSettings.edgeStrength.toFixed(3)})`
+            );
+
+            radialMaskCtx.clearRect(0, 0, width, height);
+            radialMaskCtx.fillStyle = gradient;
+            radialMaskCtx.fillRect(0, 0, width, height);
+        }
+
+        function resizeCanvases() {
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            // Resize all canvases to match the window size
+            shapesCanvas.width = width;
+            shapesCanvas.height = height;
+            rippleCanvas.width = width;
+            rippleCanvas.height = height;
+fogCanvas.width = width;
+            fogCanvas.height = height;
+
+            const blurWidth = Math.max(
+                1,
+                Math.ceil(width * BLUR_BUFFER_SCALE)
+            );
+            const blurHeight = Math.max(
+                1,
+                Math.ceil(height * BLUR_BUFFER_SCALE)
+            );
+
+            shapesOffscreenCanvas.width = blurWidth;
+            shapesOffscreenCanvas.height = blurHeight;
+            maskCanvas.width = blurWidth;
+            maskCanvas.height = blurHeight;
+            blurShapesTempCanvas.width = blurWidth;
+            blurShapesTempCanvas.height = blurHeight;
+            blurMaskTempCanvas.width = blurWidth;
+            blurMaskTempCanvas.height = blurHeight;
+
+            compositeCanvas.width = width;
+            compositeCanvas.height = height;
+            negativeMaskCompositeCanvas.width = width;
+            negativeMaskCompositeCanvas.height = height;
+            radialBlendCanvas.width = width;
+            radialBlendCanvas.height = height;
+            radialMaskCanvas.width = width;
+            radialMaskCanvas.height = height;
+
+            buildRadialBlurMask();
+        }
+
+        // Call resizeCanvases on window resize
+        window.addEventListener('resize', resizeCanvases);
+
+        // Initial call to set canvas sizes correctly
+        resizeCanvases();
+
+        const fullscreenButton = document.getElementById('fullscreenButton');
+        const secretPanel = document.getElementById('secretPanel');
+        const aboutButton = document.getElementById('aboutButton');
+        const aboutDialog = document.getElementById('about');
+
+        aboutButton.addEventListener('click', () => aboutDialog.showModal());
+        aboutDialog.addEventListener('click', event => {
+            if (event.target === aboutDialog) aboutDialog.close();
+        });
+
+        const blurControls = {
+            blurRadius: document.getElementById('blurRadiusSlider'),
+            centerHold: document.getElementById('centerHoldSlider'),
+            midPoint: document.getElementById('midPointSlider'),
+            midStrength: document.getElementById('midStrengthSlider'),
+            outerPoint: document.getElementById('outerPointSlider'),
+            outerStrength: document.getElementById('outerStrengthSlider'),
+            edgeStrength: document.getElementById('edgeStrengthSlider')
+        };
+
+        const rippleControls = {
+            strength: document.getElementById('rippleStrengthSlider'),
+            wavelength: document.getElementById('rippleWavelengthSlider'),
+            speed: document.getElementById('rippleSpeedSlider'),
+            waveCount: document.getElementById('rippleCountSlider'),
+            directionSpread: document.getElementById('rippleSpreadSlider'),
+            noiseAmount: document.getElementById('rippleNoiseSlider'),
+            contrast: document.getElementById('globalContrastSlider')
+        };
+
+
+        const motionControls = {
+            vanishingPointDrift:
+                document.getElementById('vanishingDriftSlider')
+        };
+
+        const compositingMoodControls = {
+            strength: document.getElementById('moodStrengthSlider'),
+            length: document.getElementById('moodLengthSlider')
+        };
+
+        const hueOffsetControls = {
+            speed: document.getElementById('hueOffsetSpeedSlider')
+        };
+
+        const blurValues = {
+            blurRadius: document.getElementById('blurRadiusValue'),
+            centerHold: document.getElementById('centerHoldValue'),
+            midPoint: document.getElementById('midPointValue'),
+            midStrength: document.getElementById('midStrengthValue'),
+            outerPoint: document.getElementById('outerPointValue'),
+            outerStrength: document.getElementById('outerStrengthValue'),
+            edgeStrength: document.getElementById('edgeStrengthValue')
+        };
+
+        const rippleValues = {
+            strength: document.getElementById('rippleStrengthValue'),
+            wavelength: document.getElementById('rippleWavelengthValue'),
+            speed: document.getElementById('rippleSpeedValue'),
+            waveCount: document.getElementById('rippleCountValue'),
+            directionSpread: document.getElementById('rippleSpreadValue'),
+            noiseAmount: document.getElementById('rippleNoiseValue'),
+            contrast: document.getElementById('globalContrastValue')
+        };
+
+
+        const motionValues = {
+            vanishingPointDrift:
+                document.getElementById('vanishingDriftValue')
+        };
+
+        const compositingMoodValues = {
+            strength: document.getElementById('moodStrengthValue'),
+            length: document.getElementById('moodLengthValue'),
+            current: document.getElementById('currentMoodValue')
+        };
+
+        const hueOffsetValues = {
+            speed: document.getElementById('hueOffsetSpeedValue'),
+            current: document.getElementById('currentHueOffsetValue')
+        };
+
+        function sanitiseRippleSettings() {
+            rippleSettings.strength = clamp(rippleSettings.strength, 0, 60);
+            rippleSettings.wavelength = clamp(rippleSettings.wavelength, 10, 600);
+            rippleSettings.speed = clamp(rippleSettings.speed, 0, 10);
+            rippleSettings.waveCount = clamp(
+                Math.round(rippleSettings.waveCount),
+                1,
+                6
+            );
+            rippleSettings.directionSpread = clamp(
+                rippleSettings.directionSpread,
+                0,
+                180
+            );
+            rippleSettings.noiseAmount = clamp(
+                rippleSettings.noiseAmount,
+                0,
+                3
+            );
+            rippleSettings.contrast = clamp(
+                rippleSettings.contrast,
+                1.0,
+                1.5
+            );
+        }
+
+        function sanitiseMotionSettings() {
+            motionSettings.vanishingPointDrift = clamp(
+                motionSettings.vanishingPointDrift,
+                0,
+                12
+            );
+        }
+
+        function sanitiseCompositingMoodSettings() {
+            compositingMoodSettings.strength = clamp(
+                compositingMoodSettings.strength,
+                0,
+                100
+            );
+            compositingMoodSettings.length = clamp(
+                Math.round(compositingMoodSettings.length),
+                1,
+                16
+            );
+        }
+
+        function sanitiseHueOffsetSettings() {
+            hueOffsetSettings.min = 135.0;
+            hueOffsetSettings.max = 215.0;
+            hueOffsetSettings.speed = clamp(hueOffsetSettings.speed, 0, 120);
+            hueOffsetSettings.current = clamp(
+                hueOffsetSettings.current,
+                hueOffsetSettings.min,
+                hueOffsetSettings.max
+            );
+            if (hueOffsetSettings.direction !== -1) {
+                hueOffsetSettings.direction = 1;
+            }
+        }
+
+        function updateHueOffset(timestampMs) {
+            sanitiseHueOffsetSettings();
+
+            if (previousUpdateTimestamp === null) {
+                previousUpdateTimestamp = timestampMs;
+                return;
+            }
+
+            const deltaSeconds = Math.min(
+                0.1,
+                Math.max(0, (timestampMs - previousUpdateTimestamp) / 1000)
+            );
+            previousUpdateTimestamp = timestampMs;
+
+            hueOffsetSettings.current +=
+                hueOffsetSettings.direction *
+                hueOffsetSettings.speed *
+                deltaSeconds;
+
+            if (hueOffsetSettings.current >= hueOffsetSettings.max) {
+                hueOffsetSettings.current = hueOffsetSettings.max;
+                hueOffsetSettings.direction = -1;
+            } else if (hueOffsetSettings.current <= hueOffsetSettings.min) {
+                hueOffsetSettings.current = hueOffsetSettings.min;
+                hueOffsetSettings.direction = 1;
+            }
+        }
+
+        const rippleGl = rippleCanvas.getContext('webgl', {
+            alpha: true,
+            antialias: false,
+            premultipliedAlpha: true,
+            preserveDrawingBuffer: false
+        });
+
+        let rippleProgram = null;
+        let rippleTexture = null;
+        let rippleTextureWidth = 0;
+        let rippleTextureHeight = 0;
+        let negativeMaskTextureWidth = 0;
+        let negativeMaskTextureHeight = 0;
+        let rippleLocations = null;
+
+        function compileRippleShader(gl, type, source) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                const message = gl.getShaderInfoLog(shader);
+                gl.deleteShader(shader);
+                throw new Error(`Ripple shader compilation failed: ${message}`);
+            }
+
+            return shader;
+        }
+
+        function initialiseRippleRenderer() {
+            if (!rippleGl) {
+                rippleCanvas.style.display = 'none';
+                shapesCanvas.style.opacity = '1';
+                console.warn('WebGL is unavailable; showing the unwarped canvas.');
+                return;
+            }
+
+            const vertexSource = `
+                attribute vec2 aPosition;
+                varying vec2 vUv;
+
+                void main() {
+                    vUv = aPosition * 0.5 + 0.5;
+                    gl_Position = vec4(aPosition, 0.0, 1.0);
+                }
+            `;
+
+            const fragmentSource = `
+                precision highp float;
+
+                uniform sampler2D uTexture;
+                uniform sampler2D uNegativeMask;
+                uniform vec2 uResolution;
+                uniform float uTime;
+                uniform float uStrength;
+                uniform float uWavelength;
+                uniform float uSpeed;
+                uniform float uWaveCount;
+                uniform float uDirectionSpread;
+                uniform float uNoiseAmount;
+                uniform float uHueOffsetDegrees;
+                uniform float uContrast;
+
+                varying vec2 vUv;
+
+                const float PI = 3.141592653589793;
+
+                vec3 rgb2hsv(vec3 c) {
+                    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+                    vec4 p = mix(
+                        vec4(c.bg, K.wz),
+                        vec4(c.gb, K.xy),
+                        step(c.b, c.g)
+                    );
+                    vec4 q = mix(
+                        vec4(p.xyw, c.r),
+                        vec4(c.r, p.yzx),
+                        step(p.x, c.r)
+                    );
+
+                    float d = q.x - min(q.w, q.y);
+                    float e = 1.0e-10;
+                    return vec3(
+                        abs(q.z + (q.w - q.y) / (6.0 * d + e)),
+                        d / (q.x + e),
+                        q.x
+                    );
+                }
+
+                vec3 hsv2rgb(vec3 c) {
+                    vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+                    vec3 rgb = clamp(p - 1.0, 0.0, 1.0);
+                    return c.z * mix(vec3(1.0), rgb, c.y);
+                }
+
+                vec3 rotateHue(vec3 rgb, float degrees) {
+                    vec3 hsv = rgb2hsv(rgb);
+                    hsv.x = fract(hsv.x + degrees / 360.0);
+                    return hsv2rgb(hsv);
+                }
+
+                void main() {
+                    vec2 pixel = vUv * uResolution;
+                    vec2 displacement = vec2(0.0);
+                    float activeTotal = 0.0;
+                    float countMinusOne = max(uWaveCount - 1.0, 1.0);
+
+                    for (int i = 0; i < 6; i++) {
+                        float fi = float(i);
+                        float active = 1.0 - step(uWaveCount - 0.5, fi);
+                        float centred = (fi / countMinusOne) - 0.5;
+                        float angle = centred * uDirectionSpread + fi * 0.19;
+                        vec2 direction = vec2(cos(angle), sin(angle));
+
+                        float wavelength = max(
+                            8.0,
+                            uWavelength * (0.76 + fi * 0.095)
+                        );
+                        float waveNumber = (2.0 * PI) / wavelength;
+                        float phase =
+                            dot(pixel, direction) * waveNumber +
+                            uTime * uSpeed * (0.82 + fi * 0.13) +
+                            fi * 1.47;
+
+                        // The gradient of each travelling height wave gives
+                        // a local refraction direction rather than moving the
+                        // whole image bodily.
+                        displacement += direction * cos(phase) * active;
+                        activeTotal += active;
+                    }
+
+                    displacement /= max(activeTotal, 1.0);
+
+                    // Two very gentle, continuously evolving interference
+                    // terms keep the pool surface from looking mechanical.
+                    vec2 irregularity = vec2(
+                        sin(pixel.x * 0.026 + sin(pixel.y * 0.019 + uTime * 0.31)),
+                        cos(pixel.y * 0.023 + sin(pixel.x * 0.017 - uTime * 0.27))
+                    );
+                    displacement += irregularity * uNoiseAmount;
+
+                    vec2 sampleUv = vUv +
+                        displacement * (uStrength / uResolution);
+                    sampleUv = clamp(sampleUv, vec2(0.002), vec2(0.998));
+
+                    vec4 sourceColour = texture2D(uTexture, sampleUv);
+                    vec4 negativeMask = texture2D(uNegativeMask, sampleUv);
+                    float maskAmount = clamp(negativeMask.a, 0.0, 1.0);
+
+                    vec3 rotatedColour = rotateHue(
+                        sourceColour.rgb,
+                        uHueOffsetDegrees
+                    );
+                    vec3 finalColour = mix(
+                        sourceColour.rgb,
+                        rotatedColour,
+                        maskAmount
+                    );
+
+                    finalColour = clamp(
+                        (finalColour - 0.5) * uContrast + 0.5,
+                        0.0,
+                        1.0
+                    );
+
+                    gl_FragColor = vec4(finalColour, sourceColour.a);
+                }
+            `;
+
+            const vertexShader = compileRippleShader(
+                rippleGl,
+                rippleGl.VERTEX_SHADER,
+                vertexSource
+            );
+            const fragmentShader = compileRippleShader(
+                rippleGl,
+                rippleGl.FRAGMENT_SHADER,
+                fragmentSource
+            );
+
+            rippleProgram = rippleGl.createProgram();
+            rippleGl.attachShader(rippleProgram, vertexShader);
+            rippleGl.attachShader(rippleProgram, fragmentShader);
+            rippleGl.linkProgram(rippleProgram);
+
+            rippleGl.deleteShader(vertexShader);
+            rippleGl.deleteShader(fragmentShader);
+
+            if (!rippleGl.getProgramParameter(rippleProgram, rippleGl.LINK_STATUS)) {
+                throw new Error(
+                    `Ripple shader linking failed: ${rippleGl.getProgramInfoLog(rippleProgram)}`
+                );
+            }
+
+            const positionBuffer = rippleGl.createBuffer();
+            rippleGl.bindBuffer(rippleGl.ARRAY_BUFFER, positionBuffer);
+            rippleGl.bufferData(
+                rippleGl.ARRAY_BUFFER,
+                new Float32Array([
+                    -1, -1,
+                     1, -1,
+                    -1,  1,
+                     1,  1
+                ]),
+                rippleGl.STATIC_DRAW
+            );
+
+            const positionLocation = rippleGl.getAttribLocation(
+                rippleProgram,
+                'aPosition'
+            );
+            rippleGl.enableVertexAttribArray(positionLocation);
+            rippleGl.vertexAttribPointer(
+                positionLocation,
+                2,
+                rippleGl.FLOAT,
+                false,
+                0,
+                0
+            );
+
+            function configureCanvasTexture(texture) {
+                rippleGl.bindTexture(rippleGl.TEXTURE_2D, texture);
+                rippleGl.texParameteri(
+                    rippleGl.TEXTURE_2D,
+                    rippleGl.TEXTURE_MIN_FILTER,
+                    rippleGl.LINEAR
+                );
+                rippleGl.texParameteri(
+                    rippleGl.TEXTURE_2D,
+                    rippleGl.TEXTURE_MAG_FILTER,
+                    rippleGl.LINEAR
+                );
+                rippleGl.texParameteri(
+                    rippleGl.TEXTURE_2D,
+                    rippleGl.TEXTURE_WRAP_S,
+                    rippleGl.CLAMP_TO_EDGE
+                );
+                rippleGl.texParameteri(
+                    rippleGl.TEXTURE_2D,
+                    rippleGl.TEXTURE_WRAP_T,
+                    rippleGl.CLAMP_TO_EDGE
+                );
+            }
+
+            rippleTexture = rippleGl.createTexture();
+            configureCanvasTexture(rippleTexture);
+
+            const negativeMaskTexture = rippleGl.createTexture();
+            configureCanvasTexture(negativeMaskTexture);
+
+            rippleGl.pixelStorei(rippleGl.UNPACK_FLIP_Y_WEBGL, true);
+            rippleGl.pixelStorei(
+                rippleGl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,
+                true
+            );
+
+            rippleLocations = {
+                texture: rippleGl.getUniformLocation(rippleProgram, 'uTexture'),
+                negativeMask: rippleGl.getUniformLocation(
+                    rippleProgram,
+                    'uNegativeMask'
+                ),
+                resolution: rippleGl.getUniformLocation(rippleProgram, 'uResolution'),
+                time: rippleGl.getUniformLocation(rippleProgram, 'uTime'),
+                strength: rippleGl.getUniformLocation(rippleProgram, 'uStrength'),
+                wavelength: rippleGl.getUniformLocation(rippleProgram, 'uWavelength'),
+                speed: rippleGl.getUniformLocation(rippleProgram, 'uSpeed'),
+                waveCount: rippleGl.getUniformLocation(rippleProgram, 'uWaveCount'),
+                directionSpread: rippleGl.getUniformLocation(
+                    rippleProgram,
+                    'uDirectionSpread'
+                ),
+                noiseAmount: rippleGl.getUniformLocation(
+                    rippleProgram,
+                    'uNoiseAmount'
+                ),
+                hueOffsetDegrees: rippleGl.getUniformLocation(
+                    rippleProgram,
+                    'uHueOffsetDegrees'
+                ),
+                contrast: rippleGl.getUniformLocation(
+                    rippleProgram,
+                    'uContrast'
+                )
+            };
+
+            rippleGl.useProgram(rippleProgram);
+            rippleGl.uniform1i(rippleLocations.texture, 0);
+            rippleGl.uniform1i(rippleLocations.negativeMask, 1);
+            rippleGl.clearColor(0, 0, 0, 0);
+
+            window.__rippleNegativeMaskTexture = negativeMaskTexture;
+        }
+
+        function renderRippleFrame(timeSeconds) {
+            const negativeMaskTexture = window.__rippleNegativeMaskTexture;
+            if (
+                !rippleGl ||
+                !rippleProgram ||
+                !rippleTexture ||
+                !negativeMaskTexture
+            ) return;
+
+            sanitiseRippleSettings();
+            sanitiseHueOffsetSettings();
+
+            rippleGl.viewport(
+                0,
+                0,
+                rippleCanvas.width,
+                rippleCanvas.height
+            );
+            rippleGl.clear(rippleGl.COLOR_BUFFER_BIT);
+            rippleGl.useProgram(rippleProgram);
+
+            rippleGl.activeTexture(rippleGl.TEXTURE0);
+            rippleGl.bindTexture(rippleGl.TEXTURE_2D, rippleTexture);
+
+            if (
+                rippleTextureWidth !== shapesCanvas.width ||
+                rippleTextureHeight !== shapesCanvas.height
+            ) {
+                rippleGl.texImage2D(
+                    rippleGl.TEXTURE_2D,
+                    0,
+                    rippleGl.RGBA,
+                    rippleGl.RGBA,
+                    rippleGl.UNSIGNED_BYTE,
+                    shapesCanvas
+                );
+                rippleTextureWidth = shapesCanvas.width;
+                rippleTextureHeight = shapesCanvas.height;
+            } else {
+                rippleGl.texSubImage2D(
+                    rippleGl.TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    rippleGl.RGBA,
+                    rippleGl.UNSIGNED_BYTE,
+                    shapesCanvas
+                );
+            }
+
+            rippleGl.activeTexture(rippleGl.TEXTURE1);
+            rippleGl.bindTexture(rippleGl.TEXTURE_2D, negativeMaskTexture);
+
+            if (
+                negativeMaskTextureWidth !== negativeMaskCompositeCanvas.width ||
+                negativeMaskTextureHeight !== negativeMaskCompositeCanvas.height
+            ) {
+                rippleGl.texImage2D(
+                    rippleGl.TEXTURE_2D,
+                    0,
+                    rippleGl.RGBA,
+                    rippleGl.RGBA,
+                    rippleGl.UNSIGNED_BYTE,
+                    negativeMaskCompositeCanvas
+                );
+                negativeMaskTextureWidth = negativeMaskCompositeCanvas.width;
+                negativeMaskTextureHeight = negativeMaskCompositeCanvas.height;
+            } else {
+                rippleGl.texSubImage2D(
+                    rippleGl.TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    rippleGl.RGBA,
+                    rippleGl.UNSIGNED_BYTE,
+                    negativeMaskCompositeCanvas
+                );
+            }
+
+            rippleGl.uniform2f(
+                rippleLocations.resolution,
+                rippleCanvas.width,
+                rippleCanvas.height
+            );
+            rippleGl.uniform1f(rippleLocations.time, timeSeconds);
+            rippleGl.uniform1f(
+                rippleLocations.strength,
+                rippleSettings.strength
+            );
+            rippleGl.uniform1f(
+                rippleLocations.wavelength,
+                rippleSettings.wavelength
+            );
+            rippleGl.uniform1f(
+                rippleLocations.speed,
+                rippleSettings.speed
+            );
+            rippleGl.uniform1f(
+                rippleLocations.waveCount,
+                rippleSettings.waveCount
+            );
+            rippleGl.uniform1f(
+                rippleLocations.directionSpread,
+                rippleSettings.directionSpread * Math.PI / 180
+            );
+            rippleGl.uniform1f(
+                rippleLocations.noiseAmount,
+                rippleSettings.noiseAmount
+            );
+            rippleGl.uniform1f(
+                rippleLocations.hueOffsetDegrees,
+                hueOffsetSettings.current
+            );
+            rippleGl.uniform1f(
+                rippleLocations.contrast,
+                rippleSettings.contrast
+            );
+
+            rippleGl.drawArrays(rippleGl.TRIANGLE_STRIP, 0, 4);
+        }
+
+        initialiseRippleRenderer();
+
+        function refreshBlurPanelLabels() {
+            blurValues.blurRadius.textContent = blurPassRadius.toFixed(2);
+            blurValues.centerHold.textContent = blurSettings.centerHold.toFixed(2);
+            blurValues.midPoint.textContent = blurSettings.midPoint.toFixed(2);
+            blurValues.midStrength.textContent = blurSettings.midStrength.toFixed(2);
+            blurValues.outerPoint.textContent = blurSettings.outerPoint.toFixed(2);
+            blurValues.outerStrength.textContent = blurSettings.outerStrength.toFixed(2);
+            blurValues.edgeStrength.textContent = blurSettings.edgeStrength.toFixed(2);
+
+            blurControls.blurRadius.value = blurPassRadius.toFixed(2);
+            blurControls.centerHold.value = blurSettings.centerHold.toFixed(2);
+            blurControls.midPoint.value = blurSettings.midPoint.toFixed(2);
+            blurControls.midStrength.value = blurSettings.midStrength.toFixed(2);
+            blurControls.outerPoint.value = blurSettings.outerPoint.toFixed(2);
+            blurControls.outerStrength.value = blurSettings.outerStrength.toFixed(2);
+            blurControls.edgeStrength.value = blurSettings.edgeStrength.toFixed(2);
+
+            rippleValues.strength.textContent = rippleSettings.strength.toFixed(1);
+            rippleValues.wavelength.textContent = rippleSettings.wavelength.toFixed(0);
+            rippleValues.speed.textContent = rippleSettings.speed.toFixed(2);
+            rippleValues.waveCount.textContent = rippleSettings.waveCount.toFixed(0);
+            rippleValues.directionSpread.textContent = `${rippleSettings.directionSpread.toFixed(0)}°`;
+            rippleValues.noiseAmount.textContent = rippleSettings.noiseAmount.toFixed(2);
+            rippleValues.contrast.textContent = rippleSettings.contrast.toFixed(2);
+
+            rippleControls.strength.value = rippleSettings.strength.toFixed(1);
+            rippleControls.wavelength.value = rippleSettings.wavelength.toFixed(0);
+            rippleControls.speed.value = rippleSettings.speed.toFixed(2);
+            rippleControls.waveCount.value = rippleSettings.waveCount.toFixed(0);
+            rippleControls.directionSpread.value = rippleSettings.directionSpread.toFixed(0);
+            rippleControls.noiseAmount.value = rippleSettings.noiseAmount.toFixed(2);
+            rippleControls.contrast.value = rippleSettings.contrast.toFixed(2);
+
+            motionValues.vanishingPointDrift.textContent =
+                `${motionSettings.vanishingPointDrift.toFixed(2)}%`;
+            motionControls.vanishingPointDrift.value =
+                motionSettings.vanishingPointDrift.toFixed(2);
+
+            compositingMoodValues.strength.textContent =
+                `${compositingMoodSettings.strength.toFixed(0)}%`;
+            compositingMoodValues.length.textContent =
+                `${compositingMoodSettings.length.toFixed(0)} shapes`;
+            compositingMoodControls.strength.value =
+                compositingMoodSettings.strength.toFixed(0);
+            compositingMoodControls.length.value =
+                compositingMoodSettings.length.toFixed(0);
+
+            hueOffsetValues.speed.textContent = `${hueOffsetSettings.speed.toFixed(1)}°/s`;
+            hueOffsetValues.current.textContent = `${hueOffsetSettings.current.toFixed(1)}°`;
+            hueOffsetControls.speed.value = hueOffsetSettings.speed.toFixed(1);
+        }
+
+        function applyBlurControlValues() {
+            blurPassRadius = parseFloat(blurControls.blurRadius.value);
+            blurSettings.centerHold = parseFloat(blurControls.centerHold.value);
+            blurSettings.midPoint = parseFloat(blurControls.midPoint.value);
+            blurSettings.midStrength = parseFloat(blurControls.midStrength.value);
+            blurSettings.outerPoint = parseFloat(blurControls.outerPoint.value);
+            blurSettings.outerStrength = parseFloat(blurControls.outerStrength.value);
+            blurSettings.edgeStrength = parseFloat(blurControls.edgeStrength.value);
+
+            buildRadialBlurMask();
+            refreshBlurPanelLabels();
+        }
+
+        function applyRippleControlValues() {
+            rippleSettings.strength = parseFloat(rippleControls.strength.value);
+            rippleSettings.wavelength = parseFloat(rippleControls.wavelength.value);
+            rippleSettings.speed = parseFloat(rippleControls.speed.value);
+            rippleSettings.waveCount = parseFloat(rippleControls.waveCount.value);
+            rippleSettings.directionSpread = parseFloat(
+                rippleControls.directionSpread.value
+            );
+            rippleSettings.noiseAmount = parseFloat(
+                rippleControls.noiseAmount.value
+            );
+            rippleSettings.contrast = parseFloat(
+                rippleControls.contrast.value
+            );
+
+            sanitiseRippleSettings();
+            refreshBlurPanelLabels();
+        }
+
+
+        function applyMotionControlValues() {
+            motionSettings.vanishingPointDrift = parseFloat(
+                motionControls.vanishingPointDrift.value
+            );
+
+            sanitiseMotionSettings();
+            refreshBlurPanelLabels();
+        }
+
+        function applyCompositingMoodControlValues() {
+            compositingMoodSettings.strength = parseFloat(
+                compositingMoodControls.strength.value
+            );
+            compositingMoodSettings.length = parseFloat(
+                compositingMoodControls.length.value
+            );
+
+            sanitiseCompositingMoodSettings();
+            refreshBlurPanelLabels();
+        }
+
+        function applyHueOffsetControlValues() {
+            hueOffsetSettings.speed = parseFloat(
+                hueOffsetControls.speed.value
+            );
+
+            sanitiseHueOffsetSettings();
+            refreshBlurPanelLabels();
+        }
+
+        Object.values(blurControls).forEach(control => {
+            control.addEventListener('input', applyBlurControlValues);
+        });
+
+        Object.values(rippleControls).forEach(control => {
+            control.addEventListener('input', applyRippleControlValues);
+        });
+
+        Object.values(motionControls).forEach(control => {
+            control.addEventListener('input', applyMotionControlValues);
+        });
+
+        Object.values(compositingMoodControls).forEach(control => {
+            control.addEventListener(
+                'input',
+                applyCompositingMoodControlValues
+            );
+        });
+
+        Object.values(hueOffsetControls).forEach(control => {
+            control.addEventListener('input', applyHueOffsetControlValues);
+        });
+
+        document.addEventListener('keydown', event => {
+            if (event.key === '`') {
+                event.preventDefault();
+                secretPanel.classList.toggle('visible');
+
+                if (secretPanel.classList.contains('visible')) {
+                    refreshBlurPanelLabels();
+                }
+            }
+        });
+
+        refreshBlurPanelLabels();
+
+        fullscreenButton.addEventListener('click', async () => {
+            if (!document.fullscreenElement) {
+                try {
+                    await document.documentElement.requestFullscreen();
+                } catch (error) {
+                    console.warn('Unable to enter full screen.', error);
+                }
+            }
+        });
+
+        function updateFullscreenButton() {
+            fullscreenButton.classList.toggle(
+                'hidden',
+                Boolean(document.fullscreenElement)
+            );
+            aboutButton.classList.toggle(
+                'hidden',
+                Boolean(document.fullscreenElement)
+            );
+        }
+
+        document.addEventListener('fullscreenchange', updateFullscreenButton);
+        updateFullscreenButton();
+
+        let hue = 0;
+
+        // Global variable to store the current fog hue
+        let currentFogHue = 0;
+
+        function circularHueDistance(a, b) {
+            const distance = Math.abs(a - b) % 360;
+            return distance > 180 ? 360 - distance : distance;
+        }
+
+        function fogHueCompensation(hue, saturation = 100, lightness = 50) {
+            // The hue cycle stays intact, but we correct the parts of the
+            // spectrum that visually dominate, especially yellow-green.
+            const yellowGreenWeight = Math.max(
+                0,
+                1 - circularHueDistance(hue, 100) / 45
+            );
+            const greenWeight = Math.max(
+                0,
+                1 - circularHueDistance(hue, 130) / 60
+            );
+            const bluePurpleWeight = Math.max(
+                0,
+                1 - circularHueDistance(hue, 265) / 85
+            );
+            const magentaWeight = Math.max(
+                0,
+                1 - circularHueDistance(hue, 315) / 70
+            );
+
+            const compensatedSaturation = Math.max(
+                50,
+                Math.min(
+                    100,
+                    saturation
+                    - yellowGreenWeight * 18
+                    - greenWeight * 10
+                    + bluePurpleWeight * 4
+                    + magentaWeight * 3
+                )
+            );
+
+            const compensatedLightness = Math.max(
+                34,
+                Math.min(
+                    62,
+                    lightness
+                    - yellowGreenWeight * 12
+                    - greenWeight * 6
+                    + bluePurpleWeight * 3
+                    + magentaWeight * 2
+                )
+            );
+
+            return {
+                hue,
+                saturation: compensatedSaturation,
+                lightness: compensatedLightness
+            };
+        }
+
+        // Function to draw a regular polygon
+        function drawRegularPolygon(ctx, centerX, centerY, radius, sides, rotation = 0) {
+            const angle = 2 * Math.PI / sides;
+            ctx.beginPath();
+            for (let i = 0; i < sides; i++) {
+                const x = centerX + radius * Math.cos(i * angle + rotation);
+                const y = centerY + radius * Math.sin(i * angle + rotation);
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.closePath();
+            ctx.stroke();
+        }
+
+        // Function to draw nested polygons
+        function drawNestedPolygon(
+            ctx,
+            centerX,
+            centerY,
+            radius,
+            sides,
+            depth,
+            angle,
+            rotation = 0,
+            contactFraction = null,
+            rotationDirection = null
+        ) {
+            if (depth === 0 || radius <= 2) return;
+
+            drawRegularPolygon(ctx, centerX, centerY, radius, sides, rotation);
+
+            // Convert the existing random angle input into the 20%-50%
+            // single-edge contact range developed for the nested-shape tool.
+            if (contactFraction === null) {
+                const minAngle = 0.2;
+                const maxAngle = Math.PI / sides;
+                const angleRange = Math.max(0.000001, maxAngle - minAngle);
+                const normalized = Math.max(
+                    0,
+                    Math.min(1, (angle - minAngle) / angleRange)
+                );
+                contactFraction = 0.2 + normalized * 0.3;
+            }
+
+            // Pick one direction for the whole nested set; do not alternate.
+            if (rotationDirection === null) {
+                rotationDirection = Math.random() < 0.5 ? 1 : -1;
+            }
+
+            const adjacentRotation =
+                rotation + rotationDirection * (2 * Math.PI / sides);
+
+            // One child point is placed exactly 20%-50% along a single
+            // parent edge. Rotational symmetry places all other points at
+            // the equivalent position on their corresponding edges.
+            const contactX =
+                radius * (
+                    (1 - contactFraction) * Math.cos(rotation) +
+                    contactFraction * Math.cos(adjacentRotation)
+                );
+            const contactY =
+                radius * (
+                    (1 - contactFraction) * Math.sin(rotation) +
+                    contactFraction * Math.sin(adjacentRotation)
+                );
+
+            const newRadius = Math.hypot(contactX, contactY);
+            const newRotation = Math.atan2(contactY, contactX);
+
+            drawNestedPolygon(
+                ctx,
+                centerX,
+                centerY,
+                newRadius,
+                sides,
+                depth - 1,
+                angle,
+                newRotation,
+                contactFraction,
+                rotationDirection
+            );
+        }
+
+        const pooledShapeCanvases = [];
+
+        function acquirePooledCanvas(width, height) {
+            const roundedWidth = Math.max(2, Math.ceil(width));
+            const roundedHeight = Math.max(2, Math.ceil(height));
+
+            for (let i = pooledShapeCanvases.length - 1; i >= 0; i--) {
+                const canvas = pooledShapeCanvases[i];
+                if (
+                    canvas.width === roundedWidth &&
+                    canvas.height === roundedHeight
+                ) {
+                    pooledShapeCanvases.splice(i, 1);
+                    return canvas;
+                }
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = roundedWidth;
+            canvas.height = roundedHeight;
+            return canvas;
+        }
+
+        function releasePooledCanvas(canvas) {
+            if (!canvas) return;
+
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha = 1;
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            pooledShapeCanvases.push(canvas);
+
+            // Few shapes are ever exactly the same size, so without a limit
+            // this grows by hundreds of megabytes an hour.
+            if (pooledShapeCanvases.length > 40) pooledShapeCanvases.shift();
+        }
+
+        function createCentredOffscreenCanvas(
+            halfWidth,
+            halfHeight,
+            padding = 6
+        ) {
+            const width = Math.max(
+                2,
+                Math.ceil(halfWidth * 2 + padding * 2)
+            );
+            const height = Math.max(
+                2,
+                Math.ceil(halfHeight * 2 + padding * 2)
+            );
+
+            const canvas = acquirePooledCanvas(width, height);
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            return {
+                canvas,
+                ctx,
+                centerX: width / 2,
+                centerY: height / 2
+            };
+        }
+
+        // Function to create a nested polygon image
+        function createNestedPolygonImage(radius, sides, depth, angle, color) {
+            const {
+                canvas: offscreenCanvas,
+                ctx: offscreenCtx,
+                centerX: x0,
+                centerY: y0
+            } = createCentredOffscreenCanvas(radius, radius, 10);
+
+            offscreenCtx.strokeStyle = color;
+            offscreenCtx.lineWidth = 0.8;
+
+            drawNestedPolygon(
+                offscreenCtx,
+                x0,
+                y0,
+                radius,
+                sides,
+                depth,
+                angle
+            );
+
+            return offscreenCanvas;
+        }
+
+  /*      // Helper function to compute GCD (Greatest Common Divisor)
+        function gcd(a, b) {
+            if (!b) return a;
+            return gcd(b, a % b);
+        }*/
+
+
+        function generateSpirographData(R, r, d) {
+            const tolerance = 0.01;
+            const maxAttempts = 10;
+            const step = 0.012;
+
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                let maxDistance = 0;
+                const maxDistancePoints = [];
+                const points = [];
+                let minX = Infinity;
+                let maxX = -Infinity;
+                let minY = Infinity;
+                let maxY = -Infinity;
+
+                for (let t = 0; t <= Math.PI * 2 * r; t += step) {
+                    const x =
+                        (R - r) * Math.cos(t) +
+                        d * Math.cos(((R - r) / r) * t);
+                    const y =
+                        (R - r) * Math.sin(t) -
+                        d * Math.sin(((R - r) / r) * t);
+
+                    points.push({ x, y });
+
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+
+                    const distance = Math.sqrt(x * x + y * y);
+                    if (distance > maxDistance + tolerance) {
+                        maxDistance = distance;
+                        maxDistancePoints.length = 0;
+                        maxDistancePoints.push({ x, y });
+                    } else if (Math.abs(distance - maxDistance) < tolerance) {
+                        maxDistancePoints.push({ x, y });
+                    }
+                }
+
+                const uniqueMaxPoints = new Set(
+                    maxDistancePoints.map(
+                        point => `${Math.round(point.x)},${Math.round(point.y)}`
+                    )
+                );
+
+                if (uniqueMaxPoints.size > 2) {
+                    return {
+                        points,
+                        minX,
+                        maxX,
+                        minY,
+                        maxY
+                    };
+                }
+
+                r = Math.floor(Math.random() * (R / 2)) + 1;
+                d = Math.random() * (R - r) * 0.8 + (R - r) * 0.1;
+            }
+
+            const fallbackRadius = Math.abs(R - r) + Math.abs(d);
+            return {
+                points: [
+                    { x: fallbackRadius, y: 0 },
+                    { x: -fallbackRadius, y: 0 }
+                ],
+                minX: -fallbackRadius,
+                maxX: fallbackRadius,
+                minY: 0,
+                maxY: 0
+            };
+        }
+
+        function drawSpirographPoints(ctx, points, centerX, centerY) {
+            if (!points.length) return;
+
+            ctx.beginPath();
+            ctx.moveTo(centerX + points[0].x, centerY + points[0].y);
+
+            for (let i = 1; i < points.length; i++) {
+                ctx.lineTo(centerX + points[i].x, centerY + points[i].y);
+            }
+
+            ctx.closePath();
+            ctx.stroke();
+        }
+
+        // Function to create a spirograph image
+        function createSpirographImage(R, r, d, color) {
+            const spirographData = generateSpirographData(R, r, d);
+            const halfWidth = Math.max(
+                Math.abs(spirographData.minX),
+                Math.abs(spirographData.maxX)
+            );
+            const halfHeight = Math.max(
+                Math.abs(spirographData.minY),
+                Math.abs(spirographData.maxY)
+            );
+
+            const {
+                canvas: offscreenCanvas,
+                ctx: offscreenCtx,
+                centerX,
+                centerY
+            } = createCentredOffscreenCanvas(
+                halfWidth,
+                halfHeight,
+                10
+            );
+
+            if (color == 'white')
+                color = 'black';
+            offscreenCtx.strokeStyle = color;
+            offscreenCtx.lineWidth = 0.45; // Slightly stronger source line
+            drawSpirographPoints(
+                offscreenCtx,
+                spirographData.points,
+                centerX,
+                centerY
+            );
+
+            return offscreenCanvas;
+        }
+
+        // Lightweight fractal edge families used by the existing
+        // snowflake slot. Each family keeps the approved fixed depth:
+        // Koch 4, Square Step 4, and Levy Fold 7.
+        function mapFractalRange(value, outMin, outMax) {
+            return outMin + (outMax - outMin) * (value / 100);
+        }
+
+        const fractalGeometryCache = new Map();
+
+        function getFractalCacheKey(sides, depth, family, amount) {
+            const normalisedAmount = Number(amount).toFixed(4);
+            return `${family}|${sides}|${depth}|${normalisedAmount}`;
+        }
+
+        function createCesaroMotif(angleDegrees, sign = 1) {
+            const angle = angleDegrees * Math.PI / 180;
+            const segmentLength = 1 / (2 + 2 * Math.cos(angle));
+            const x1 = segmentLength;
+            const x2 = segmentLength + segmentLength * Math.cos(angle);
+            const y2 = sign * segmentLength * Math.sin(angle);
+            const x3 = segmentLength + 2 * segmentLength * Math.cos(angle);
+
+            return [
+                { x: 0, y: 0 },
+                { x: x1, y: 0 },
+                { x: x2, y: y2 },
+                { x: x3, y: 0 },
+                { x: 1, y: 0 }
+            ];
+        }
+
+        function getFractalMotif(family, amount) {
+            if (family === 'square') {
+                const height = mapFractalRange(amount, 0.05, 0.32);
+                return [
+                    { x: 0, y: 0 },
+                    { x: 0.25, y: 0 },
+                    { x: 0.25, y: height },
+                    { x: 0.50, y: height },
+                    { x: 0.50, y: 0 },
+                    { x: 0.50, y: -height },
+                    { x: 0.75, y: -height },
+                    { x: 0.75, y: 0 },
+                    { x: 1, y: 0 }
+                ];
+            }
+
+            if (family === 'levy') {
+                const angle = amount * Math.PI / 180;
+                return [
+                    { x: 0, y: 0 },
+                    { x: 0.5, y: 0.5 * Math.tan(angle) },
+                    { x: 1, y: 0 }
+                ];
+            }
+
+            return createCesaroMotif(60, 1);
+        }
+
+        function appendFractalEdgePoints(
+            output,
+            x1,
+            y1,
+            x2,
+            y2,
+            depth,
+            family,
+            amount
+        ) {
+            if (depth === 0) {
+                output.push({ x: x2, y: y2 });
+                return;
+            }
+
+            const motif = getFractalMotif(family, amount);
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const points = motif.map(point => ({
+                x: x1 + dx * point.x - dy * point.y,
+                y: y1 + dy * point.x + dx * point.y
+            }));
+
+            for (let i = 0; i < points.length - 1; i++) {
+                appendFractalEdgePoints(
+                    output,
+                    points[i].x,
+                    points[i].y,
+                    points[i + 1].x,
+                    points[i + 1].y,
+                    depth - 1,
+                    family,
+                    amount
+                );
+            }
+        }
+
+        function buildUnitFractalPolygonPoints(
+            sides,
+            depth,
+            family,
+            amount
+        ) {
+            const cacheKey = getFractalCacheKey(
+                sides,
+                depth,
+                family,
+                amount
+            );
+
+            if (fractalGeometryCache.has(cacheKey)) {
+                return fractalGeometryCache.get(cacheKey);
+            }
+
+            const step = Math.PI * 2 / sides;
+            const vertices = [];
+
+            for (let i = 0; i < sides; i++) {
+                const angle = i * step;
+                vertices.push({
+                    x: Math.cos(angle),
+                    y: Math.sin(angle)
+                });
+            }
+
+            const points = [{ ...vertices[0] }];
+
+            for (let i = 0; i < sides; i++) {
+                const next = vertices[(i + 1) % sides];
+                appendFractalEdgePoints(
+                    points,
+                    vertices[i].x,
+                    vertices[i].y,
+                    next.x,
+                    next.y,
+                    depth,
+                    family,
+                    amount
+                );
+            }
+
+            let measuredRadius = 1;
+            for (const point of points) {
+                measuredRadius = Math.max(
+                    measuredRadius,
+                    Math.hypot(point.x, point.y)
+                );
+            }
+
+            const cachedData = {
+                points,
+                measuredRadius
+            };
+
+            fractalGeometryCache.set(cacheKey, cachedData);
+            if (fractalGeometryCache.size > 60) {
+                fractalGeometryCache.delete(
+                    fractalGeometryCache.keys().next().value
+                );
+            }
+            return cachedData;
+        }
+
+        // Radius is normalised from the completed recursive outline, so
+        // Koch, Square Step and Levy Fold all occupy the same apparent size.
+        function createFractalPolygonImage(
+            radius,
+            sides,
+            depth,
+            color,
+            family = 'koch',
+            amount = 60
+        ) {
+            const fractalData = buildUnitFractalPolygonPoints(
+                sides,
+                depth,
+                family,
+                amount
+            );
+            const points = fractalData.points;
+            const scale = radius / fractalData.measuredRadius;
+
+            let maxAbsX = 0;
+            let maxAbsY = 0;
+            for (const point of points) {
+                maxAbsX = Math.max(maxAbsX, Math.abs(point.x * scale));
+                maxAbsY = Math.max(maxAbsY, Math.abs(point.y * scale));
+            }
+
+            const {
+                canvas: offscreenCanvas,
+                ctx: offscreenCtx,
+                centerX,
+                centerY
+            } = createCentredOffscreenCanvas(maxAbsX, maxAbsY, 10);
+
+            offscreenCtx.strokeStyle = color;
+            offscreenCtx.lineWidth = 0.45;
+            offscreenCtx.lineJoin = 'round';
+            offscreenCtx.lineCap = 'round';
+            offscreenCtx.beginPath();
+            offscreenCtx.moveTo(
+                centerX + points[0].x * scale,
+                centerY + points[0].y * scale
+            );
+
+            for (let i = 1; i < points.length; i++) {
+                offscreenCtx.lineTo(
+                    centerX + points[i].x * scale,
+                    centerY + points[i].y * scale
+                );
+            }
+
+            offscreenCtx.closePath();
+            offscreenCtx.stroke();
+
+            return offscreenCanvas;
+        }
+
+
+
+        function drawNestedStar(ctx, width, height, spikes, color, lineWidth) {
+    const centerX = width / 2;
+    const centerY = height / 2;
+    const innerRatio = 1 / 2.5;
+    const contactFraction = Math.random() * 0.3 + 0.2;
+    const rotationDirection = Math.random() < 0.5 ? 1 : -1;
+    const strokeWidth = Number.isFinite(lineWidth) ? lineWidth : 0.8;
+
+    function drawStar(outerRadius, rotation) {
+        const innerRadius = outerRadius * innerRatio;
+        const halfStep = Math.PI / spikes;
+
+        ctx.beginPath();
+
+        for (let i = 0; i < spikes; i++) {
+            const outerAngle = rotation + i * halfStep * 2;
+            const innerAngle = outerAngle + halfStep;
+
+            const outerX = centerX + Math.cos(outerAngle) * outerRadius;
+            const outerY = centerY + Math.sin(outerAngle) * outerRadius;
+            const innerX = centerX + Math.cos(innerAngle) * innerRadius;
+            const innerY = centerY + Math.sin(innerAngle) * innerRadius;
+
+            if (i === 0) {
+                ctx.moveTo(outerX, outerY);
+            } else {
+                ctx.lineTo(outerX, outerY);
+            }
+            ctx.lineTo(innerX, innerY);
+        }
+
+        ctx.closePath();
+        ctx.lineWidth = strokeWidth;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+    }
+
+    let outerRadius = Math.min(width, height) / 2 - 10;
+    let rotation = -Math.PI / 2;
+
+    while (outerRadius > 2) {
+        drawStar(outerRadius, rotation);
+
+        const innerRadius = outerRadius * innerRatio;
+        const adjacentInnerAngle =
+            rotation + rotationDirection * (Math.PI / spikes);
+
+        // Place one child tip exactly 20%-50% along the selected single
+        // edge from an outer tip toward the adjacent inward corner.
+        const contactX =
+            (1 - contactFraction) * outerRadius * Math.cos(rotation) +
+            contactFraction * innerRadius * Math.cos(adjacentInnerAngle);
+        const contactY =
+            (1 - contactFraction) * outerRadius * Math.sin(rotation) +
+            contactFraction * innerRadius * Math.sin(adjacentInnerAngle);
+
+        const nextOuterRadius = Math.hypot(contactX, contactY);
+        const nextRotation = Math.atan2(contactY, contactX);
+
+        if (
+            !Number.isFinite(nextOuterRadius) ||
+            nextOuterRadius >= outerRadius * 0.999999
+        ) {
+            break;
+        }
+
+        outerRadius = nextOuterRadius;
+        rotation = nextRotation;
+    }
+}
+
+/**
+ * Draws a nested star pattern on the provided canvas context.
+ *
+ * @param {CanvasRenderingContext2D} ctx - The canvas rendering context.
+ * @param {number} width - The width of the canvas.
+ * @param {number} height - The height of the canvas.
+ * @param {string} color - The color of the star.
+ * @param {number} lineWidth - The line width of the star's outline.
+ */
+ function drawNestedStarx(ctx, width, height, color, lineWidth) {
+    /**
+     * Draws a single star on the canvas.
+     *
+     * @param {number} cx - The x-coordinate of the star's center.
+     * @param {number} cy - The y-coordinate of the star's center.
+     * @param {number} spikes - The number of spikes of the star.
+     * @param {number} outerRadius - The outer radius of the star.
+     * @param {number} innerRadius - The inner radius of the star.
+     * @param {number} rotation - The rotation angle in radians.
+     */
+    function drawStar(cx, cy, spikes, outerRadius, innerRadius, rotation) {
+        let rot = Math.PI / 2 * 3 + rotation;
+        let x = cx;
+        let y = cy;
+        let step = Math.PI / spikes;
+
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(rot) * outerRadius, cy + Math.sin(rot) * outerRadius);
+        for (let i = 0; i < spikes; i++) {
+            x = cx + Math.cos(rot) * outerRadius;
+            y = cy + Math.sin(rot) * outerRadius;
+            ctx.lineTo(x, y);
+            rot += step;
+
+            x = cx + Math.cos(rot) * innerRadius;
+            y = cy + Math.sin(rot) * innerRadius;
+            ctx.lineTo(x, y);
+            rot += step;
+        }
+        ctx.lineTo(cx + Math.cos(rot) * outerRadius, cy + Math.sin(rot) * outerRadius);
+        ctx.closePath();
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+    }
+
+    /**
+     * Retrieves the color of a specific pixel from image data.
+     *
+     * @param {ImageData} imageData - The image data object.
+     * @param {number} x - The x-coordinate of the pixel.
+     * @param {number} y - The y-coordinate of the pixel.
+     * @returns {Array} - An array containing RGBA values.
+     */
+    function getPixelColor(imageData, x, y) {
+        const index = (Math.floor(y) * imageData.width + Math.floor(x)) * 4;
+        return [
+            imageData.data[index],
+            imageData.data[index + 1],
+            imageData.data[index + 2],
+            imageData.data[index + 3],
+        ];
+    }
+
+    /**
+     * Calculates the intersection angle where the reduced star intersects the outer star.
+     *
+     * @param {number} cx - The x-coordinate of the star's center.
+     * @param {number} cy - The y-coordinate of the star's center.
+     * @param {number} radius - The radius of the reduced star.
+     * @param {number} startAngle - The starting angle in radians.
+     * @param {ImageData} outerStarImageData - The image data of the outer star.
+     * @returns {number} - The calculated intersection angle in radians.
+     */
+    function calculateIntersectionAngle(cx, cy, radius, startAngle, outerStarImageData) {
+        const step = 0.01;
+        let prevPixelColor = [0, 0, 0, 0];
+        for (let angle = startAngle; angle < startAngle + Math.PI; angle += step) {
+            const x = cx + Math.cos(angle) * radius;
+            const y = cy + Math.sin(angle) * radius;
+            const pixel = getPixelColor(outerStarImageData, x, y);
+            if (
+                prevPixelColor[0] === 0 &&
+                prevPixelColor[1] === 0 &&
+                prevPixelColor[2] === 0 &&
+                pixel[0] === 255 &&
+                pixel[1] === 255 &&
+                pixel[2] === 255
+            ) {
+                return angle;
+            }
+            prevPixelColor = pixel;
+        }
+        return startAngle; // Fallback to the start angle if no intersection is found
+    }
+
+    // Begin drawing the nested star
+    const outerRadius = Math.min(width, height) / 2 - 10;
+    const innerRadius = outerRadius / 2.5;
+
+    // Randomize the number of spikes between 5 and 12
+    const spikes = Math.floor(Math.random() * 8) + 5;
+
+    // Randomize the reduction rate between 5% and 25%
+    const reductionRate = Math.random() * 0.2 + 0.05;
+
+    // Draw the outer star
+    drawStar(width / 2, height / 2, spikes, outerRadius, innerRadius, 0);
+
+    // Get image data of the outer star
+    const outerStarImageData = ctx.getImageData(0, 0, width, height);
+
+    // Calculate the reduced star size
+    const reducedOuterRadius = outerRadius * (1 - reductionRate);
+    const reducedInnerRadius = innerRadius * (1 - reductionRate);
+
+    // Calculate the intersection angle for the reduced star
+    const topmostAngle = -Math.PI / 2; // Start from the topmost point
+    const intersectionAngle = calculateIntersectionAngle(
+        width / 2,
+        height / 2,
+        reducedOuterRadius,
+        topmostAngle,
+        outerStarImageData
+    );
+
+    // Randomize rotation direction
+    const rotationDirection = Math.random() < 0.5 ? 1 : -1;
+
+    // Calculate the rotation angle
+    const rotationAngle = rotationDirection * (intersectionAngle - topmostAngle);
+
+    // Draw the reduced inner star with the calculated rotation
+    drawStar(width / 2, height / 2, spikes, reducedOuterRadius, reducedInnerRadius, rotationAngle);
+
+    // Continuously draw smaller stars until they can no longer be drawn
+    let currentOuterRadius = reducedOuterRadius;
+    let currentInnerRadius = reducedInnerRadius;
+    let currentRotationAngle = 2 * rotationAngle;
+
+    while (currentOuterRadius > 2) { // Arbitrary small value to stop drawing
+        currentOuterRadius *= 1 - reductionRate;
+        currentInnerRadius *= 1 - reductionRate;
+        drawStar(width / 2, height / 2, spikes, currentOuterRadius, currentInnerRadius, currentRotationAngle);
+        currentRotationAngle += rotationAngle;
+    }
+}
+
+/**
+ * Creates an offscreen canvas with a nested star drawn on it.
+ *
+ * @param {string} color - The color of the nested star.
+ * @param {number} lineWidth - The line width of the star's outline.
+ * @returns {HTMLCanvasElement} - The canvas containing the drawn nested star.
+ */
+ function createNestedStarImage(spikes, color) {
+    const offscreenCanvas = document.createElement('canvas');
+    offscreenCanvas.width = Math.floor(window.innerWidth / 2.5);
+    offscreenCanvas.height = Math.floor(window.innerHeight / 2.5);
+
+    const offscreenCtx = offscreenCanvas.getContext('2d');
+    const safeSpikes = Math.max(5, Math.min(12, Math.round(spikes)));
+    const lineWidth = 0.8;
+
+    offscreenCtx.strokeStyle = color;
+    offscreenCtx.lineWidth = lineWidth;
+
+    drawNestedStar(
+        offscreenCtx,
+        offscreenCanvas.width,
+        offscreenCanvas.height,
+        safeSpikes,
+        color,
+        lineWidth
+    );
+
+    return offscreenCanvas;
+}
+
+
+
+
+        
+
+ 
+
+        // Function to draw Kaleidoscope
+        function drawKaleido(
+            ctx,
+            centerX,
+            centerY,
+            totalLineCount,
+            outerOverride = null
+        ) {
+            const TAU = Math.PI * 2;
+            const mirrorSymmetry = Math.random() < 0.5;
+
+            // Keep rotational-only and mirrored variants at roughly the
+            // same total number of visible closed loops.
+            const requestedLines = Math.max(4, Math.min(12, Math.round(totalLineCount)));
+            const repeats = mirrorSymmetry
+                ? Math.max(3, Math.round(requestedLines / 2))
+                : requestedLines;
+
+            const repeatAngle = TAU / repeats;
+            const stations = Math.floor(Math.random() * 6) + 6;
+            const canvasSize = Math.min(ctx.canvas.width, ctx.canvas.height);
+            const outer = Number.isFinite(outerOverride)
+                ? outerOverride
+                : Math.min(180, Math.max(110, canvasSize * 0.16));
+
+            function randomBetween(min, max) {
+                return min + Math.random() * (max - min);
+            }
+
+            function clamp(value, min, max) {
+                return Math.max(min, Math.min(max, value));
+            }
+
+            function polar(radius, angle) {
+                return {
+                    x: Math.cos(angle) * radius,
+                    y: Math.sin(angle) * radius
+                };
+            }
+
+            function normalise(x, y) {
+                const length = Math.hypot(x, y) || 1;
+                return {
+                    x: x / length,
+                    y: y / length
+                };
+            }
+
+            // Build one long centreline that deliberately wanders across
+            // several repeat sectors rather than staying inside one wedge.
+            const maxSpan = Math.max(2.2, Math.min(5.5, repeats - 0.25));
+            const spanInSectors = randomBetween(2.2, maxSpan);
+            const angularSpan = spanInSectors * repeatAngle;
+            const startAngle =
+                randomBetween(-Math.PI, Math.PI) - angularSpan * 0.5;
+
+            const centreline = [];
+            const widths = [];
+
+            const phase1 = randomBetween(0, TAU);
+            const phase2 = randomBetween(0, TAU);
+            const wave1 = randomBetween(1.1, 2.4);
+            const wave2 = randomBetween(2.2, 4.2);
+
+            for (let i = 0; i < stations; i++) {
+                const t = i / (stations - 1);
+
+                const angle =
+                    startAngle +
+                    angularSpan * t +
+                    Math.sin(t * Math.PI) *
+                    randomBetween(-0.22, 0.22) *
+                    repeatAngle;
+
+                const radialWave =
+                    0.48 +
+                    0.26 * Math.sin(t * Math.PI * wave1 + phase1) +
+                    0.18 * Math.sin(t * Math.PI * wave2 + phase2);
+
+                const radius = clamp(
+                    outer * radialWave +
+                    randomBetween(-0.08, 0.08) * outer,
+                    outer * 0.08,
+                    outer * 0.96
+                );
+
+                centreline.push(polar(radius, angle));
+
+                widths.push(
+                    outer *
+                    clamp(
+                        0.045 +
+                        0.045 * Math.sin(t * Math.PI) +
+                        randomBetween(-0.012, 0.022),
+                        0.025,
+                        0.11
+                    )
+                );
+            }
+
+            // Turn the wandering centreline into one smooth closed ribbon,
+            // so every generated kaleidoscope has no loose ends.
+            const left = [];
+            const right = [];
+
+            for (let i = 0; i < centreline.length; i++) {
+                const previous = centreline[Math.max(0, i - 1)];
+                const next = centreline[Math.min(centreline.length - 1, i + 1)];
+                const tangent = normalise(
+                    next.x - previous.x,
+                    next.y - previous.y
+                );
+                const normal = {
+                    x: -tangent.y,
+                    y: tangent.x
+                };
+                const width = widths[i];
+
+                left.push({
+                    x: centreline[i].x + normal.x * width,
+                    y: centreline[i].y + normal.y * width
+                });
+
+                right.push({
+                    x: centreline[i].x - normal.x * width,
+                    y: centreline[i].y - normal.y * width
+                });
+            }
+
+            const loop = left.concat(right.reverse());
+
+            function traceClosedSpline(points) {
+                const tension = 0.18;
+                const count = points.length;
+
+                ctx.beginPath();
+                ctx.moveTo(points[0].x, points[0].y);
+
+                for (let i = 0; i < count; i++) {
+                    const p0 = points[(i - 1 + count) % count];
+                    const p1 = points[i];
+                    const p2 = points[(i + 1) % count];
+                    const p3 = points[(i + 2) % count];
+
+                    const cp1X = p1.x + (p2.x - p0.x) * tension;
+                    const cp1Y = p1.y + (p2.y - p0.y) * tension;
+                    const cp2X = p2.x - (p3.x - p1.x) * tension;
+                    const cp2Y = p2.y - (p3.y - p1.y) * tension;
+
+                    ctx.bezierCurveTo(
+                        cp1X,
+                        cp1Y,
+                        cp2X,
+                        cp2Y,
+                        p2.x,
+                        p2.y
+                    );
+                }
+
+                ctx.closePath();
+                ctx.stroke();
+            }
+
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            ctx.lineWidth = 0.8;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+
+            for (let i = 0; i < repeats; i++) {
+                ctx.save();
+                ctx.rotate(i * repeatAngle);
+
+                traceClosedSpline(loop);
+
+                if (mirrorSymmetry) {
+                    ctx.save();
+                    ctx.scale(1, -1);
+                    traceClosedSpline(loop);
+                    ctx.restore();
+                }
+
+                ctx.restore();
+            }
+
+            ctx.restore();
+        }
+
+        // Function to create a Kaleidoscope image
+        function createKaleidoImage(axes, color) {
+            const viewportSize = Math.min(window.innerWidth, window.innerHeight);
+            const outer = Math.min(180, Math.max(110, viewportSize * 0.16));
+            const {
+                canvas: offscreenCanvas,
+                ctx: offscreenCtx,
+                centerX: x0,
+                centerY: y0
+            } = createCentredOffscreenCanvas(outer, outer, 20);
+
+            offscreenCtx.strokeStyle = color;
+            offscreenCtx.lineWidth = 0.8;
+
+            drawKaleido(offscreenCtx, x0, y0, axes, outer);
+
+            return offscreenCanvas;
+        }
+
+        // Function to create and animate shapes
+        function animateShapes() {
+            const shapesCanvas = document.getElementById('shapesCanvas');
+            const shapesCtx = shapesCanvas.getContext('2d');
+shapesCanvas.width = window.innerWidth;
+            shapesCanvas.height = window.innerHeight;
+
+            let shapes = [];
+            let rotationDirection = 1; // 1 for clockwise, -1 for counter-clockwise
+            let currentVanishingOffsetX = 0;
+            let currentVanishingOffsetY = 0;
+            let currentCompositingMood = null;
+            let compositingMoodShapesRemaining = 0;
+
+            const compositingMoods = [
+                'dark',
+                'negative',
+                'erase',
+                'light'
+            ];
+
+            function chooseNextCompositingMood() {
+                let nextMood = currentCompositingMood;
+
+                while (
+                    nextMood === currentCompositingMood &&
+                    compositingMoods.length > 1
+                ) {
+                    nextMood = compositingMoods[
+                        Math.floor(Math.random() * compositingMoods.length)
+                    ];
+                }
+
+                currentCompositingMood = nextMood;
+
+                const averageLength = compositingMoodSettings.length;
+                const variedLength = Math.round(
+                    averageLength * (0.65 + Math.random() * 0.70)
+                );
+
+                compositingMoodShapesRemaining = Math.max(1, variedLength);
+
+                if (compositingMoodValues.current) {
+                    const displayNames = {
+                        dark: 'Dark',
+                        negative: 'Negative',
+                        erase: 'Erase',
+                        light: 'Light'
+                    };
+                    compositingMoodValues.current.textContent =
+                        displayNames[currentCompositingMood];
+                }
+            }
+
+            function weightedColour(entries) {
+                let total = 0;
+                for (const entry of entries) total += entry.weight;
+
+                let pick = Math.random() * total;
+                for (const entry of entries) {
+                    pick -= entry.weight;
+                    if (pick <= 0) return entry.colour;
+                }
+                return entries[entries.length - 1].colour;
+            }
+
+            function getBaselineColour() {
+                return weightedColour([
+                    { colour: 'black', weight: 35 },
+                    { colour: 'white', weight: 5 },
+                    { colour: 'negative', weight: 25 },
+                    { colour: 'erase', weight: 35 }
+                ]);
+            }
+
+            function getMoodColour(mood) {
+                if (mood === 'negative') {
+                    return weightedColour([
+                        { colour: 'negative', weight: 68 },
+                        { colour: 'black', weight: 14 },
+                        { colour: 'erase', weight: 14 },
+                        { colour: 'white', weight: 4 }
+                    ]);
+                }
+
+                if (mood === 'erase') {
+                    return weightedColour([
+                        { colour: 'erase', weight: 68 },
+                        { colour: 'black', weight: 17 },
+                        { colour: 'negative', weight: 13 },
+                        { colour: 'white', weight: 2 }
+                    ]);
+                }
+
+                if (mood === 'light') {
+                    return weightedColour([
+                        { colour: 'white', weight: 38 },
+                        { colour: 'negative', weight: 34 },
+                        { colour: 'black', weight: 14 },
+                        { colour: 'erase', weight: 14 }
+                    ]);
+                }
+
+                return weightedColour([
+                    { colour: 'black', weight: 68 },
+                    { colour: 'erase', weight: 18 },
+                    { colour: 'negative', weight: 12 },
+                    { colour: 'white', weight: 2 }
+                ]);
+            }
+
+            function updateVanishingPoint(timestamp) {
+                sanitiseMotionSettings();
+
+                const amplitude =
+                    Math.min(window.innerWidth, window.innerHeight) *
+                    motionSettings.vanishingPointDrift /
+                    100;
+                const time = timestamp * 0.001;
+
+                // Two overlapping slow motions avoid a visibly circular or
+                // pendulum-like path while remaining completely smooth.
+                currentVanishingOffsetX =
+                    amplitude *
+                    (
+                        Math.sin(time * 0.090) +
+                        0.42 * Math.sin(time * 0.037 + 1.6)
+                    ) /
+                    1.42;
+
+                currentVanishingOffsetY =
+                    amplitude *
+                    (
+                        Math.sin(time * 0.071 + 2.1) +
+                        0.38 * Math.sin(time * 0.129 + 0.4)
+                    ) /
+                    1.38;
+            }
+
+            function createShape() {
+                const color = getNextColor();
+                const rotationSpeed = getRandomFloat(0.001, 0.002); // Random rotation speed
+
+                let shape = {
+                    image: null,
+                    whiteImage: null, // Preprocessed white silhouette
+                    rotation: 0,
+                    scale: 0.25, // Start smaller
+                    expansion: 0.032, // Increased expansion rate
+                    alpha: 1,
+                    rotationDirection,
+                    rotationSpeed,
+                    color,
+                    originOffsetX: currentVanishingOffsetX,
+                    originOffsetY: currentVanishingOffsetY
+                };
+
+                rotationDirection *= -1; // Toggle rotation direction
+
+                const shapeType = Math.random();
+                let shapeColor = color;
+                if (color === 'erase' || color === 'negative' || color == 'white') {
+                    shapeColor = 'black'; // Placeholder color for these special cases
+                }
+
+                if (shapeType < 0.3) { // 40% chance for spirograph
+//                    const axes = getRandomInt(5, 12);
+//                    shape.image = createNestedStarImage(axes, shapeColor);
+
+
+                    const R = 50;
+                    const r = getRandomInt(10, 45);
+                    const d = getRandomInt(20, 45);
+                    shape.image = createSpirographImage(R, r, d, shapeColor);
+                } else if (shapeType < 0.55) { // Fractal family slot
+                    const radius = getRandomInt(50, 150);
+                    const fractalRoll = Math.random();
+
+                    if (fractalRoll < 1 / 3) {
+                        const sides = getRandomInt(3, 8);
+                        shape.image = createFractalPolygonImage(
+                            radius,
+                            sides,
+                            4,
+                            shapeColor,
+                            'koch',
+                            60
+                        );
+                    } else if (fractalRoll < 2 / 3) {
+                        // Square Step is the heaviest family. Restricting it
+                        // to 3-4 sides keeps depth 4 below 18,000 segments.
+                        const sides = getRandomInt(3, 4);
+                        const stepAmount = getRandomInt(12, 70);
+                        shape.image = createFractalPolygonImage(
+                            radius,
+                            sides,
+                            4,
+                            shapeColor,
+                            'square',
+                            stepAmount
+                        );
+                    } else {
+                        const sides = getRandomInt(3, 8);
+                        const foldAngle = getRandomFloat(40, 50);
+                        shape.image = createFractalPolygonImage(
+                            radius,
+                            sides,
+                            7,
+                            shapeColor,
+                            'levy',
+                            foldAngle
+                        );
+                    }
+                } else if (shapeType < 0.76) { // 20% chance for nested polygon
+                    const radius = getRandomInt(50, 150);
+                    const sides = getRandomInt(3, 8);
+                    const depth = getRandomInt(20, 30);
+                    const angle = getRandomFloat(0.2, Math.PI / sides);
+                    shape.image = createNestedPolygonImage(radius, sides, depth, angle, shapeColor);
+                } else if (shapeType < 0.8) { // 15% chance for nested star
+                    const axes = getRandomInt(5, 12);
+                    shape.image = createNestedStarImage(axes, shapeColor);
+                } else { // 20% chance for kaleidoscope
+                    const axes = getRandomInt(5, 12);
+                    shape.image = createKaleidoImage(axes, shapeColor);
+                }
+
+                if (shape.color === 'white') {
+                    const whiteCanvas = acquirePooledCanvas(
+                        shape.image.width,
+                        shape.image.height
+                    );
+                    const whiteCtx = whiteCanvas.getContext('2d');
+                    whiteCtx.clearRect(0, 0, whiteCanvas.width, whiteCanvas.height);
+
+                    // Draw the original shape to the white canvas
+                    whiteCtx.drawImage(shape.image, 0, 0);
+
+                    // Use 'source-in' to overlay white while respecting the alpha channel
+                    whiteCtx.globalCompositeOperation = 'source-in';
+                    whiteCtx.fillStyle = 'white';
+                    whiteCtx.fillRect(
+                        0,
+                        0,
+                        whiteCanvas.width,
+                        whiteCanvas.height
+                    );
+
+                    // Reset the composite operation to default for future operations
+                    whiteCtx.globalCompositeOperation = 'source-over';
+
+                    shape.whiteImage = whiteCanvas; // Store the white silhouette
+                }
+
+                shapes.push(shape);
+            }
+
+            function getRandomInt(min, max) {
+                return Math.floor(Math.random() * (max - min + 1)) + min;
+            }
+
+            function getRandomFloat(min, max) {
+                return Math.random() * (max - min) + min;
+            }
+
+            function getNextColor() {
+                sanitiseCompositingMoodSettings();
+
+                if (
+                    currentCompositingMood === null ||
+                    compositingMoodShapesRemaining <= 0
+                ) {
+                    chooseNextCompositingMood();
+                }
+
+                compositingMoodShapesRemaining -= 1;
+
+                const moodProbability =
+                    compositingMoodSettings.strength / 100;
+
+                if (Math.random() < moodProbability) {
+                    return getMoodColour(currentCompositingMood);
+                }
+
+                return getBaselineColour();
+            }
+
+            function drawShapeIntoBlurBuffers(shape) {
+                const reducedScale =
+                    (shape.scale / 2) * BLUR_BUFFER_SCALE;
+
+                shapesOffscreenCtx.save();
+                shapesOffscreenCtx.translate(
+                    shapesOffscreenCanvas.width / 2 +
+                        shape.originOffsetX * BLUR_BUFFER_SCALE,
+                    shapesOffscreenCanvas.height / 2 +
+                        shape.originOffsetY * BLUR_BUFFER_SCALE
+                );
+                shapesOffscreenCtx.scale(reducedScale, reducedScale);
+                shapesOffscreenCtx.rotate(shape.rotation);
+                shapesOffscreenCtx.globalAlpha = shape.alpha;
+
+                if (
+                    shape.color === 'erase' ||
+                    shape.color === 'negative'
+                ) {
+                    shapesOffscreenCtx.globalCompositeOperation =
+                        'destination-out';
+                } else {
+                    shapesOffscreenCtx.globalCompositeOperation =
+                        'source-over';
+                }
+
+                if (shape.color === 'white') {
+                    shapesOffscreenCtx.drawImage(
+                        shape.whiteImage,
+                        -shape.image.width / 2,
+                        -shape.image.height / 2
+                    );
+                } else {
+                    shapesOffscreenCtx.drawImage(
+                        shape.image,
+                        -shape.image.width / 2,
+                        -shape.image.height / 2
+                    );
+                }
+                shapesOffscreenCtx.restore();
+
+                maskCtx.save();
+                maskCtx.translate(
+                    maskCanvas.width / 2 +
+                        shape.originOffsetX * BLUR_BUFFER_SCALE,
+                    maskCanvas.height / 2 +
+                        shape.originOffsetY * BLUR_BUFFER_SCALE
+                );
+                maskCtx.scale(reducedScale, reducedScale);
+                maskCtx.rotate(shape.rotation);
+                maskCtx.globalAlpha = shape.alpha;
+
+                if (shape.color === 'negative') {
+                    maskCtx.drawImage(
+                        shape.image,
+                        -shape.image.width / 2,
+                        -shape.image.height / 2
+                    );
+                }
+                maskCtx.restore();
+            }
+
+            function buildBlurredCopy(
+                sourceCanvas,
+                temporaryCanvas,
+                temporaryCtx
+            ) {
+                temporaryCtx.save();
+                temporaryCtx.setTransform(1, 0, 0, 1, 0, 0);
+                temporaryCtx.globalAlpha = 1;
+                temporaryCtx.globalCompositeOperation = 'source-over';
+                temporaryCtx.filter =
+                    `blur(${blurPassRadius}px)`;
+                temporaryCtx.clearRect(
+                    0,
+                    0,
+                    temporaryCanvas.width,
+                    temporaryCanvas.height
+                );
+                temporaryCtx.drawImage(sourceCanvas, 0, 0);
+                temporaryCtx.restore();
+            }
+
+            function renderRadialBlurComposite(
+                destinationCtx,
+                sharpCanvas,
+                blurredCanvas,
+                includeFog
+            ) {
+                destinationCtx.save();
+                destinationCtx.setTransform(1, 0, 0, 1, 0, 0);
+                destinationCtx.globalAlpha = 1;
+                destinationCtx.globalCompositeOperation = 'source-over';
+                destinationCtx.filter = 'none';
+                destinationCtx.clearRect(
+                    0,
+                    0,
+                    destinationCtx.canvas.width,
+                    destinationCtx.canvas.height
+                );
+
+                if (includeFog) {
+                    destinationCtx.drawImage(fogCanvas, 0, 0);
+                }
+
+                destinationCtx.imageSmoothingEnabled = true;
+                destinationCtx.drawImage(
+                    sharpCanvas,
+                    0,
+                    0,
+                    destinationCtx.canvas.width,
+                    destinationCtx.canvas.height
+                );
+
+                radialBlendCtx.save();
+                radialBlendCtx.setTransform(1, 0, 0, 1, 0, 0);
+                radialBlendCtx.globalAlpha = 1;
+                radialBlendCtx.globalCompositeOperation = 'source-over';
+                radialBlendCtx.filter = 'none';
+                radialBlendCtx.clearRect(
+                    0,
+                    0,
+                    radialBlendCanvas.width,
+                    radialBlendCanvas.height
+                );
+                radialBlendCtx.imageSmoothingEnabled = true;
+                radialBlendCtx.drawImage(
+                    blurredCanvas,
+                    0,
+                    0,
+                    radialBlendCanvas.width,
+                    radialBlendCanvas.height
+                );
+                radialBlendCtx.globalCompositeOperation = 'destination-in';
+                radialBlendCtx.drawImage(radialMaskCanvas, 0, 0);
+                radialBlendCtx.restore();
+
+                destinationCtx.drawImage(radialBlendCanvas, 0, 0);
+                destinationCtx.restore();
+            }
+
+            function update(timestamp = performance.now()) {
+                updateHueOffset(timestamp);
+                updateVanishingPoint(timestamp);
+
+                shapesOffscreenCtx.clearRect(
+                    0,
+                    0,
+                    shapesOffscreenCanvas.width,
+                    shapesOffscreenCanvas.height
+                );
+                maskCtx.clearRect(
+                    0,
+                    0,
+                    maskCanvas.width,
+                    maskCanvas.height
+                );
+
+                // Update first, then remove expired shapes without splicing
+                // the array during iteration.
+                for (const shape of shapes) {
+                    shape.rotation +=
+                        shape.rotationSpeed * shape.rotationDirection;
+                    shape.scale += shape.expansion;
+
+                    if (shape.scale > 24.0) {
+                        shape.alpha -= 0.001;
+                    }
+                }
+
+                const survivingShapes = [];
+                for (const shape of shapes) {
+                    if (shape.alpha > 0) {
+                        survivingShapes.push(shape);
+                    } else {
+                        releasePooledCanvas(shape.image);
+                        if (shape.whiteImage) {
+                            releasePooledCanvas(shape.whiteImage);
+                            shape.whiteImage = null;
+                        }
+                        shape.image = null;
+                    }
+                }
+                shapes = survivingShapes;
+
+                for (const shape of shapes) {
+                    drawShapeIntoBlurBuffers(shape);
+                }
+
+                if (
+                    shapes.length === 0 ||
+                    shapes.length < 4 ||
+                    (
+                        shapes.length > 0 &&
+                        shapes[shapes.length - 1].scale > 1.2
+                    )
+                ) {
+                    createShape();
+                }
+
+                // Build one subtle blurred copy of both the shapes layer and
+                // the difference-mask layer, then blend each back over the
+                // sharp version with the radial blur mask.
+                buildBlurredCopy(
+                    shapesOffscreenCanvas,
+                    blurShapesTempCanvas,
+                    blurShapesTempCtx
+                );
+                buildBlurredCopy(
+                    maskCanvas,
+                    blurMaskTempCanvas,
+                    blurMaskTempCtx
+                );
+
+                renderRadialBlurComposite(
+                    compositeCtx,
+                    shapesOffscreenCanvas,
+                    blurShapesTempCanvas,
+                    true
+                );
+
+                shapesCtx.filter = 'none';
+                shapesCtx.clearRect(
+                    0,
+                    0,
+                    shapesCanvas.width,
+                    shapesCanvas.height
+                );
+                shapesCtx.drawImage(compositeCanvas, 0, 0);
+
+                renderRadialBlurComposite(
+                    negativeMaskCompositeCtx,
+                    maskCanvas,
+                    blurMaskTempCanvas,
+                    false
+                );
+
+                renderRippleFrame(timestamp * 0.001);
+
+                if (secretPanel.classList.contains('visible')) {
+                    refreshBlurPanelLabels();
+                }
+
+                requestAnimationFrame(update);
+            }
+
+            createShape();
+            update();
+
+            window.addEventListener('resize', () => {
+                shapesCanvas.width = rippleCanvas.width = window.innerWidth;
+                shapesCanvas.height = rippleCanvas.height = window.innerHeight;
+                rippleTextureWidth = 0;
+                rippleTextureHeight = 0;
+                negativeMaskTextureWidth = 0;
+                negativeMaskTextureHeight = 0;
+                previousUpdateTimestamp = null;
+            });
+        }
+
+        window.onload = animateShapes;
+    </script>
+
+    <!-- Fog Script -->
+    <script>
+                // Configuration Object
+                const config = {
+            fadeInDuration: 40,
+            fadeOutSpeed: 0.001,
+            scaleSpeed: 0.03,
+            maxOpacity: 0.8,
+            rotationSpeedMin: 0.005,
+            rotationSpeedMax: 0.015,
+            phosphorFadeOpacity: 0.02,
+            newFogDelay: 250,
+            hueShift: 2
+        };
+
+        function resizeFogCanvas() {
+            fogCanvas.width = window.innerWidth;
+            fogCanvas.height = window.innerHeight;
+        }
+        resizeFogCanvas();
+        window.addEventListener('resize', resizeFogCanvas);
+
+        class BokehFog {
+            constructor(hue, clockwise = true) {
+                this.hue = hue;
+                this.bokehCanvasSize = 100;
+                this.bokehImage = null;
+                this.angle = 0;
+                this.scale = 1;
+                this.opacity = 0;
+                this.clockwise = clockwise;
+                this.rotationSpeed = config.rotationSpeedMin + Math.random() * (config.rotationSpeedMax - config.rotationSpeedMin);
+                this.startTime = null;
+
+                const marginX = fogCanvas.width * 0.05;
+                const marginY = fogCanvas.height * 0.05;
+                this.offsetX = Math.random() * (fogCanvas.width - 2 * marginX) + marginX - fogCanvas.width / 2;
+                this.offsetY = Math.random() * (fogCanvas.height - 2 * marginY) + marginY - fogCanvas.height / 2;
+
+                this.createFogImage();
+            }
+
+            createFogImage() {
+                let bokehCanvas = document.createElement('canvas');
+                bokehCanvas.width = this.bokehCanvasSize;
+                bokehCanvas.height = this.bokehCanvasSize;
+                let ctx = bokehCanvas.getContext('2d');
+
+                for (let clump = 0; clump < 3 + Math.floor(Math.random() * 3); clump++) {
+                    const clumpCenterX = this.bokehCanvasSize / 2 + (Math.random() - 0.5) * 20;
+                    const clumpCenterY = this.bokehCanvasSize / 2 + (Math.random() - 0.5) * 20;
+                    for (let j = 0; j < 15 + Math.floor(Math.random() * 10); j++) {
+                        const radius = 5 + Math.random() * 5;
+                        const x = clumpCenterX + (Math.random() - 0.5) * 30;
+                        const y = clumpCenterY + (Math.random() - 0.5) * 30;
+                        const hueVariation = (Math.random() * 30 -15);
+                        const randomHue = (this.hue + hueVariation + 360) % 360;
+                        const randomSat = 85 + Math.random() * 15;
+                        const compensatedColour = fogHueCompensation(
+                            randomHue,
+                            randomSat,
+                            50
+                        );
+
+                        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+                        gradient.addColorStop(
+                            0,
+                            `hsla(${compensatedColour.hue}, ${compensatedColour.saturation}%, ${compensatedColour.lightness}%, 0.4)`
+                        );
+                        gradient.addColorStop(
+                            1,
+                            `hsla(${compensatedColour.hue}, ${compensatedColour.saturation}%, ${compensatedColour.lightness}%, 0)`
+                        );
+
+                        ctx.fillStyle = gradient;
+                        ctx.beginPath();
+                        ctx.arc(x, y, radius, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                for (let clump = 0; clump < 2 + Math.floor(Math.random() * 2); clump++) {
+                    const clumpCenterX = this.bokehCanvasSize / 2 + (Math.random() - 0.5) * 20;
+                    const clumpCenterY = this.bokehCanvasSize / 2 + (Math.random() - 0.5) * 20;
+                    for (let i = 0; i < 10 + Math.floor(Math.random() * 5); i++) {
+                        const radius = 10 + Math.random() * 5;
+                        const x = clumpCenterX + (Math.random() - 0.5) * 30;
+                        const y = clumpCenterY + (Math.random() - 0.5) * 30;
+
+                        const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius * 3);
+                        gradient.addColorStop(0, 'rgba(0, 0, 0, 0.05)');
+                        gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+                        ctx.fillStyle = gradient;
+                        ctx.beginPath();
+                        ctx.arc(x, y, radius, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                this.bokehImage = bokehCanvas;
+            }
+
+            animateFog() {
+                const fadeInDuration = 3000;
+
+                const animate = (currentTime) => {
+                    if (!this.startTime) this.startTime = currentTime;
+                    const elapsed = currentTime - this.startTime;
+
+                    if (elapsed < fadeInDuration) {
+                        this.opacity = Math.min((elapsed / fadeInDuration) * config.maxOpacity, config.maxOpacity);
+                        if (elapsed == 0)
+                            this.opacity = 0.001;
+                    } else {
+                        this.opacity = Math.max(this.opacity - config.fadeOutSpeed, 0);
+                    }
+
+                    this.angle += this.clockwise ? this.rotationSpeed : -this.rotationSpeed;
+                    this.scale += config.scaleSpeed;
+
+                    fogCtx.save();
+                    fogCtx.translate(fogCanvas.width / 2 + this.offsetX, fogCanvas.height / 2 + this.offsetY);
+                    fogCtx.rotate(this.angle);
+                    fogCtx.scale(this.scale, this.scale);
+                    fogCtx.globalAlpha = this.opacity;
+                    fogCtx.drawImage(this.bokehImage, -this.bokehImage.width / 2, -this.bokehImage.height / 2);
+                    fogCtx.restore();
+
+                    if (this.opacity > 0) {
+                        requestAnimationFrame(animate);
+                    }
+                };
+                requestAnimationFrame(animate);
+            }
+        }
+
+        class BokehFogManager {
+            constructor(initialFogCount = 1) { // Set default to 100
+                this.bokehFogs = [];
+                this.hue = Math.random() * 360;
+                this.clockwise = true;
+                
+                // Create initial fog patches
+                for (let i = 0; i < initialFogCount; i++) {
+                    this.addNewBokehFog();
+                }
+            }
+        
+            addNewBokehFog() {
+                this.hue = (this.hue + config.hueShift) % 360;
+                currentFogHue = this.hue;
+                const bokehFog = new BokehFog(this.hue, this.clockwise);
+                this.bokehFogs.push(bokehFog);
+                this.clockwise = !this.clockwise;
+                bokehFog.animateFog();
+            }
+        
+            animateBokehFogs() {
+                const animate = () => {
+                    // Fog added while the tab is hidden would all appear at once.
+                    if (document.hidden) {
+                        setTimeout(animate, config.newFogDelay);
+                        return;
+                    }
+
+                    // Apply a semi-transparent overlay to create a fading effect
+                    fogCtx.fillStyle = `rgba(0, 0, 0, ${config.phosphorFadeOpacity})`;
+                    fogCtx.fillRect(0, 0, fogCanvas.width, fogCanvas.height);
+        
+                    // Remove fogs that have fully faded
+                    this.bokehFogs = this.bokehFogs.filter(fog => fog.opacity > 0);
+                    
+                    // Add new fog patches
+                    this.addNewBokehFog();
+                    
+                    // Schedule the next addition of fog patches
+                    setTimeout(animate, config.newFogDelay);
+                };
+                animate();
+            }
+        }
+
+        class BokehFogManagerX {
+            constructor() {
+                this.bokehFogs = [];
+                this.hue = Math.random() * 360;
+                this.clockwise = true;
+            }
+
+            addNewBokehFog() {
+                this.hue = (this.hue + config.hueShift) % 360;
+                currentFogHue = this.hue;
+                const bokehFog = new BokehFog(this.hue, this.clockwise);
+                this.bokehFogs.push(bokehFog);
+                this.clockwise = !this.clockwise;
+                bokehFog.animateFog();
+            }
+
+            animateBokehFogs() {
+                const animate = () => {
+                    fogCtx.fillStyle = `rgba(0, 0, 0, ${config.phosphorFadeOpacity})`;
+                    fogCtx.fillRect(0, 0, fogCanvas.width, fogCanvas.height);
+
+                    this.bokehFogs = this.bokehFogs.filter(fog => fog.opacity > 0);
+                    this.addNewBokehFog();
+                    setTimeout(animate, config.newFogDelay);
+                };
+                animate();
+            }
+        }
+
+        const bokehFogManager = new BokehFogManager();
+        bokehFogManager.animateBokehFogs();
+
+    </script>
+</body>
+</html>
