@@ -43,6 +43,9 @@
         #aboutButton.hidden {
             display: none;
         }
+        html.cursorHidden, html.cursorHidden * {
+            cursor: none !important;
+        }
         #aboutButton {
             position: fixed;
             top: 12px;
@@ -1416,6 +1419,33 @@
                 }
             }
         });
+
+        // In full screen the cursor goes away after a few still seconds, and
+        // comes back as soon as the mouse is used.
+        const CURSOR_HIDE_MS = 3000;
+        let cursorTimer = 0;
+        let cursorPlace = '';
+
+        function wakeCursor() {
+            clearTimeout(cursorTimer);
+            document.documentElement.classList.remove('cursorHidden');
+            if (document.fullscreenElement) {
+                cursorTimer = setTimeout(() => {
+                    document.documentElement.classList.add('cursorHidden');
+                }, CURSOR_HIDE_MS);
+            }
+        }
+
+        document.addEventListener('mousemove', event => {
+            // Browsers can report a move when the mouse has not moved.
+            const place = `${event.screenX},${event.screenY}`;
+            if (place === cursorPlace) return;
+            cursorPlace = place;
+            wakeCursor();
+        });
+        for (const name of ['mousedown', 'wheel', 'fullscreenchange']) {
+            document.addEventListener(name, wakeCursor, { passive: true });
+        }
 
         function updateFullscreenButton() {
             fullscreenButton.classList.toggle(
