@@ -14,6 +14,6 @@ Free to watch and free to use, at home, on streams, at parties or at events.
 
 If you use it at a commercial event, you MUST show a visible credit with this link, on the screen, a poster or the event page: "Visuals by BugVictim, https://youtu.be/-TLTq6RsAHU"
 
-Please leave a comment there saying where you used it. I'd love to hear!
+Please leave a comment on that video saying how you used it. I'd love to hear!
 
-Visuals © BugVictim. More of my work, and a way to reach me: https://www.youtube.com/@BugVictim
+Visuals © BugVictim.
