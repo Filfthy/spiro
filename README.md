@@ -16,4 +16,6 @@ If you use it at a commercial event, you MUST show a clearly legible credit with
 
 Please leave a comment on that video saying how you used it. I'd love to hear!
 
+I make games too. Play them at https://bug-victim.itch.io/
+
 Visuals © BugVictim.
