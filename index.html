@@ -17,16 +17,10 @@
             top: 0;
             left: 0;
         }
-        #fogCanvas {
-            z-index: 1; /* Background layer */
-        }
-        #shapesCanvas {
-            z-index: 2; /* Hidden source for the WebGL ripple pass */
-            opacity: 0;
-            pointer-events: none;
-        }
         #rippleCanvas {
-            z-index: 2; /* Visible water-ripple result */
+            z-index: 2;
+            width: 100%;
+            height: 100%;
             pointer-events: none;
         }
 #fullscreenButton {
@@ -159,11 +153,6 @@
     </style>
 </head>
 <body>
-    <!-- Background Fog Canvas -->
-    <canvas id="fogCanvas"></canvas>
-    <!-- Hidden source Shapes Canvas -->
-    <canvas id="shapesCanvas"></canvas>
-    <!-- WebGL water-ripple result -->
     <canvas id="rippleCanvas"></canvas>
 <button id="aboutButton" type="button">About</button>
 <button id="fullscreenButton" type="button">Full screen</button>
@@ -172,8 +161,9 @@
         <h2 id="aboutTitle">Spiro, by BugVictim</h2>
         <p>Generated live in your browser by my own code. It never draws the same thing twice.</p>
         <p>Free to watch and free to use, at home, on streams, at parties or at events.</p>
-        <p>If you use it at a commercial event, give me a visible credit: “Visuals by BugVictim” on the screen, a poster or the event page.</p>
-        <p>Visuals © BugVictim. More of my work, and a way to reach me: <a href="https://bug-victim.itch.io/" target="_blank" rel="noopener">bug-victim.itch.io</a></p>
+        <p>If you use it at a commercial event, you MUST show a visible credit with this link, on the screen, a poster or the event page: “Visuals by BugVictim, <a href="https://youtu.be/-TLTq6RsAHU" target="_blank" rel="noopener">youtu.be/-TLTq6RsAHU</a>”</p>
+        <p>Please leave a comment there saying where you used it. I’d love to hear!</p>
+        <p>Visuals © BugVictim. More of my work, and a way to reach me: <a href="https://www.youtube.com/@BugVictim" target="_blank" rel="noopener">youtube.com/@BugVictim</a></p>
         <form method="dialog"><button>Close</button></form>
     </dialog>
 
@@ -380,33 +370,7 @@
 
     <!-- Shapes Script -->
     <script>
-        // Get references to the canvases and their contexts
-        const shapesCanvas = document.getElementById('shapesCanvas');
-        const shapesCtx = shapesCanvas.getContext('2d');
-
         const rippleCanvas = document.getElementById('rippleCanvas');
-const fogCanvas = document.getElementById('fogCanvas');
-        const fogCtx = fogCanvas.getContext('2d');
-
-        // Create the offscreen and mask canvases as global elements
-        const shapesOffscreenCanvas = document.createElement('canvas');
-        const shapesOffscreenCtx = shapesOffscreenCanvas.getContext('2d');
-
-        const maskCanvas = document.createElement('canvas');
-        const maskCtx = maskCanvas.getContext('2d');
-
-        const compositeCanvas = document.createElement('canvas');
-        const compositeCtx = compositeCanvas.getContext('2d');
-
-        const negativeMaskCompositeCanvas = document.createElement('canvas');
-        const negativeMaskCompositeCtx =
-            negativeMaskCompositeCanvas.getContext('2d');
-
-        // One subtle outward blur. The working buffers stay at half
-        // resolution, then we blend one blurred copy back over the sharp
-        // version with a radial gradient so the blur increases gently
-        // towards the outside.
-        const BLUR_BUFFER_SCALE = 0.5;
         let blurPassRadius = 1.35;
 
         const blurSettings = {
@@ -448,18 +412,6 @@ const fogCanvas = document.getElementById('fogCanvas');
 
         let previousUpdateTimestamp = null;
 
-        const blurShapesTempCanvas = document.createElement('canvas');
-        const blurShapesTempCtx = blurShapesTempCanvas.getContext('2d');
-
-        const blurMaskTempCanvas = document.createElement('canvas');
-        const blurMaskTempCtx = blurMaskTempCanvas.getContext('2d');
-
-        const radialBlendCanvas = document.createElement('canvas');
-        const radialBlendCtx = radialBlendCanvas.getContext('2d');
-
-        const radialMaskCanvas = document.createElement('canvas');
-        const radialMaskCtx = radialMaskCanvas.getContext('2d');
-
         function clamp(value, min, max) {
             return Math.max(min, Math.min(max, value));
         }
@@ -497,97 +449,6 @@ const fogCanvas = document.getElementById('fogCanvas');
             );
             blurPassRadius = clamp(blurPassRadius, 0, 10);
         }
-
-        function buildRadialBlurMask() {
-            const width = radialMaskCanvas.width;
-            const height = radialMaskCanvas.height;
-            const centerX = width / 2;
-            const centerY = height / 2;
-            const outerRadius = Math.hypot(centerX, centerY);
-
-            sanitiseBlurSettings();
-
-            const gradient = radialMaskCtx.createRadialGradient(
-                centerX,
-                centerY,
-                outerRadius * 0.08,
-                centerX,
-                centerY,
-                outerRadius
-            );
-
-            // Keep the centre almost unchanged, then let the blur
-            // contribution build gradually towards the outside.
-            gradient.addColorStop(0.00, 'rgba(255,255,255,0.00)');
-            gradient.addColorStop(
-                blurSettings.centerHold,
-                'rgba(255,255,255,0.02)'
-            );
-            gradient.addColorStop(
-                blurSettings.midPoint,
-                `rgba(255,255,255,${blurSettings.midStrength.toFixed(3)})`
-            );
-            gradient.addColorStop(
-                blurSettings.outerPoint,
-                `rgba(255,255,255,${blurSettings.outerStrength.toFixed(3)})`
-            );
-            gradient.addColorStop(
-                1.00,
-                `rgba(255,255,255,${blurSettings.edgeStrength.toFixed(3)})`
-            );
-
-            radialMaskCtx.clearRect(0, 0, width, height);
-            radialMaskCtx.fillStyle = gradient;
-            radialMaskCtx.fillRect(0, 0, width, height);
-        }
-
-        function resizeCanvases() {
-            const width = window.innerWidth;
-            const height = window.innerHeight;
-
-            // Resize all canvases to match the window size
-            shapesCanvas.width = width;
-            shapesCanvas.height = height;
-            rippleCanvas.width = width;
-            rippleCanvas.height = height;
-fogCanvas.width = width;
-            fogCanvas.height = height;
-
-            const blurWidth = Math.max(
-                1,
-                Math.ceil(width * BLUR_BUFFER_SCALE)
-            );
-            const blurHeight = Math.max(
-                1,
-                Math.ceil(height * BLUR_BUFFER_SCALE)
-            );
-
-            shapesOffscreenCanvas.width = blurWidth;
-            shapesOffscreenCanvas.height = blurHeight;
-            maskCanvas.width = blurWidth;
-            maskCanvas.height = blurHeight;
-            blurShapesTempCanvas.width = blurWidth;
-            blurShapesTempCanvas.height = blurHeight;
-            blurMaskTempCanvas.width = blurWidth;
-            blurMaskTempCanvas.height = blurHeight;
-
-            compositeCanvas.width = width;
-            compositeCanvas.height = height;
-            negativeMaskCompositeCanvas.width = width;
-            negativeMaskCompositeCanvas.height = height;
-            radialBlendCanvas.width = width;
-            radialBlendCanvas.height = height;
-            radialMaskCanvas.width = width;
-            radialMaskCanvas.height = height;
-
-            buildRadialBlurMask();
-        }
-
-        // Call resizeCanvases on window resize
-        window.addEventListener('resize', resizeCanvases);
-
-        // Initial call to set canvas sizes correctly
-        resizeCanvases();
 
         const fullscreenButton = document.getElementById('fullscreenButton');
         const secretPanel = document.getElementById('secretPanel');
@@ -760,58 +621,284 @@ fogCanvas.width = width;
             }
         }
 
-        const rippleGl = rippleCanvas.getContext('webgl', {
-            alpha: true,
-            antialias: false,
-            premultipliedAlpha: true,
-            preserveDrawingBuffer: false
-        });
+        // ------------------------------------------------------------------
+        // Everything below is drawn by the graphics card.
+        // Each flower is drawn once, from its own pen strokes, into a picture
+        // several times larger than life. Every frame those pictures, the fog,
+        // the blur and the ripples are put together at full screen resolution.
+        // ------------------------------------------------------------------
+        const gpuOptions = new URLSearchParams(location.search);
+        const FLOWER_DETAIL = Number(gpuOptions.get('detail') || 4);    // picture pixels to one flower pixel
+        const FLOWER_SOFTNESS = 0.5;    // how far each line is spread, in flower pixels
 
-        let rippleProgram = null;
-        let rippleTexture = null;
-        let rippleTextureWidth = 0;
-        let rippleTextureHeight = 0;
-        let negativeMaskTextureWidth = 0;
-        let negativeMaskTextureHeight = 0;
-        let rippleLocations = null;
-
-        function compileRippleShader(gl, type, source) {
-            const shader = gl.createShader(type);
-            gl.shaderSource(shader, source);
-            gl.compileShader(shader);
-
-            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-                const message = gl.getShaderInfoLog(shader);
-                gl.deleteShader(shader);
-                throw new Error(`Ripple shader compilation failed: ${message}`);
-            }
-
-            return shader;
+        // Screen pixels to one page pixel. ?scale=2 draws at twice the screen's size each way.
+        function outputScale() {
+            return Number(gpuOptions.get('scale')) || window.devicePixelRatio || 1;
         }
 
-        function initialiseRippleRenderer() {
-            if (!rippleGl) {
-                rippleCanvas.style.display = 'none';
-                shapesCanvas.style.opacity = '1';
-                console.warn('WebGL is unavailable; showing the unwarped canvas.');
-                return;
+        // Stands in for a small canvas: it only remembers the lines drawn on it.
+        class Drawing {
+            constructor(width, height) {
+                this.width = Math.max(2, Math.ceil(width));
+                this.height = Math.max(2, Math.ceil(height));
+                this.canvas = this;
+                this.lineWidth = 1;
+                this.lineJoin = 'miter';
+                this.lines = [];        // x0 y0 x1 y1 half-width, for each line
+                this.corners = [];      // x y, direction in, direction out, half-width
+                this.matrix = [1, 0, 0, 1, 0, 0];
+                this.saved = [];
+                this.path = [];
+            }
+            getContext() { return this; }
+            save() { this.saved.push([this.matrix, this.lineWidth, this.lineJoin]); }
+            restore() { [this.matrix, this.lineWidth, this.lineJoin] = this.saved.pop(); }
+            transform(a, b, c, d, e, f) {
+                const m = this.matrix;
+                this.matrix = [
+                    m[0] * a + m[2] * b, m[1] * a + m[3] * b,
+                    m[0] * c + m[2] * d, m[1] * c + m[3] * d,
+                    m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]
+                ];
+            }
+            translate(x, y) { this.transform(1, 0, 0, 1, x, y); }
+            rotate(a) { this.transform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0); }
+            scale(x, y) { this.transform(x, 0, 0, y, 0, 0); }
+            beginPath() { this.path = []; }
+            moveTo(x, y) { this.lineTo(x, y); }
+            lineTo(x, y) {
+                const m = this.matrix;
+                this.path.push(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+                this.lastX = x;
+                this.lastY = y;
+            }
+            bezierCurveTo(x1, y1, x2, y2, x3, y3) {
+                const x0 = this.lastX, y0 = this.lastY, steps = 32;
+                for (let i = 1; i <= steps; i++) {
+                    const t = i / steps, s = 1 - t;
+                    const a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, d = t * t * t;
+                    this.lineTo(a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3);
+                }
+            }
+            closePath() {}
+            stroke() {      // every path here is a closed one
+                const from = this.path, half = this.lineWidth / 2, p = [];
+                for (let i = 0; i < from.length; i += 2) {      // drop points on top of each other
+                    const n = p.length;
+                    if (!n || Math.hypot(from[i] - p[n - 2], from[i + 1] - p[n - 1]) > 1e-4) p.push(from[i], from[i + 1]);
+                }
+                while (p.length > 2 && Math.hypot(p[0] - p[p.length - 2], p[1] - p[p.length - 1]) <= 1e-4) p.length -= 2;
+                const n = p.length / 2;
+                if (n < 2) return;
+                let inX = 0, inY = 0;
+                for (let i = 0; i <= n; i++) {
+                    const a = (i % n) * 2, b = ((i + 1) % n) * 2;
+                    const length = Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1]) || 1;
+                    const x = (p[b] - p[a]) / length, y = (p[b + 1] - p[a + 1]) / length;
+                    if (i < n) this.lines.push(p[a], p[a + 1], p[b], p[b + 1], half);
+                    // A pointed corner, unless it is nearly straight or sharper than a canvas allows.
+                    if (i > 0 && this.lineJoin === 'miter') {
+                        const turn = inX * x + inY * y;
+                        if (turn < 0.97 && turn > -0.98) this.corners.push(p[a], p[a + 1], inX, inY, x, y, half);
+                    }
+                    inX = x;
+                    inY = y;
+                }
+            }
+        }
+
+        const gl = rippleCanvas.getContext('webgl2', {
+            alpha: false,
+            antialias: false,
+            powerPreference: 'high-performance'
+        });
+        const fogCanvas = { width: window.innerWidth, height: window.innerHeight };
+        const fogQueue = [];
+        let renderer = null;
+
+        // The fog script draws on this as if it were a canvas.
+        const fogCtx = {
+            globalAlpha: 1,
+            save() {},
+            restore() {},
+            translate(x, y) { this.x = x; this.y = y; },
+            rotate(angle) { this.angle = angle; },
+            scale(size) { this.size = size; },
+            drawImage(image) {
+                fogQueue.push({ image, x: this.x, y: this.y, angle: this.angle, size: this.size, alpha: this.globalAlpha });
+            },
+            fillRect() { fogQueue.push({ fade: config.phosphorFadeOpacity }); },
+            forget(image) { fogQueue.push({ forget: image }); }
+        };
+
+        function createRenderer() {
+            const FULL_SCREEN = `#version 300 es
+                out vec2 vUv;
+                void main() {
+                    vUv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0);
+                }`;
+
+            function program(vertex, fragment) {
+                const made = gl.createProgram();
+                for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+                    const shader = gl.createShader(type);
+                    gl.shaderSource(shader, source);
+                    gl.compileShader(shader);
+                    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                        throw new Error(`Shader compilation failed: ${gl.getShaderInfoLog(shader)}`);
+                    }
+                    gl.attachShader(made, shader);
+                }
+                gl.linkProgram(made);
+                if (!gl.getProgramParameter(made, gl.LINK_STATUS)) {
+                    throw new Error(`Shader linking failed: ${gl.getProgramInfoLog(made)}`);
+                }
+                const at = {};
+                const count = gl.getProgramParameter(made, gl.ACTIVE_UNIFORMS);
+                for (let i = 0; i < count; i++) {
+                    const name = gl.getActiveUniform(made, i).name;
+                    at[name] = gl.getUniformLocation(made, name);
+                }
+                return { made, at };
             }
 
-            const vertexSource = `
-                attribute vec2 aPosition;
-                varying vec2 vUv;
-
+            // One line of a flower, as a box around it. Overlapping lines of a
+            // flower don't build up, the same as in a canvas stroke.
+            const lineProgram = program(`#version 300 es
+                layout(location = 0) in vec4 aEnds;
+                layout(location = 1) in float aHalf;
+                uniform float uDetail;
+                uniform vec2 uSize;
+                out vec2 vAt;
+                flat out vec2 vFrom;
+                flat out vec2 vAlong;
+                flat out float vHalf;
                 void main() {
-                    vUv = aPosition * 0.5 + 0.5;
-                    gl_Position = vec4(aPosition, 0.0, 1.0);
-                }
-            `;
+                    vec2 a = aEnds.xy * uDetail, b = aEnds.zw * uDetail;
+                    vHalf = aHalf * uDetail;
+                    vec2 along = normalize(b - a), across = vec2(-along.y, along.x);
+                    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+                    float room = vHalf + 1.0;
+                    vAt = mix(a - along * room, b + along * room, corner.x) + across * room * (corner.y * 2.0 - 1.0);
+                    vFrom = a;
+                    vAlong = b - a;
+                    gl_Position = vec4(vAt / uSize * 2.0 - 1.0, 0.0, 1.0);
+                }`, `#version 300 es
+                precision highp float;
+                in vec2 vAt;
+                flat in vec2 vFrom;
+                flat in vec2 vAlong;
+                flat in float vHalf;
+                out vec4 colour;
+                void main() {
+                    vec2 d = vAt - vFrom;
+                    d -= vAlong * clamp(dot(d, vAlong) / dot(vAlong, vAlong), 0.0, 1.0);
+                    colour = vec4(clamp(vHalf + 0.5 - length(d), 0.0, 1.0));
+                }`);
 
-            const fragmentSource = `
+            // The point of a corner: wherever both of its lines, carried on, overlap.
+            const cornerProgram = program(`#version 300 es
+                layout(location = 0) in vec2 aPoint;
+                layout(location = 1) in vec4 aWays;
+                layout(location = 2) in float aHalf;
+                uniform float uDetail;
+                uniform vec2 uSize;
+                out vec2 vOff;
+                flat out vec4 vWays;
+                flat out float vHalf;
+                void main() {
+                    vHalf = aHalf * uDetail;
+                    vWays = aWays;
+                    float turn = dot(aWays.xy, aWays.zw);
+                    float reach = vHalf / sqrt(max((1.0 + turn) / 2.0, 0.01)) + 1.5;
+                    vOff = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0) * reach;
+                    gl_Position = vec4((aPoint * uDetail + vOff) / uSize * 2.0 - 1.0, 0.0, 1.0);
+                }`, `#version 300 es
+                precision highp float;
+                in vec2 vOff;
+                flat in vec4 vWays;
+                flat in float vHalf;
+                out vec4 colour;
+                void main() {
+                    float a = abs(vOff.x * vWays.y - vOff.y * vWays.x);
+                    float b = abs(vOff.x * vWays.w - vOff.y * vWays.z);
+                    colour = vec4(clamp(vHalf + 0.5 - max(a, b), 0.0, 1.0));
+                }`);
+
+            // An even blur in one direction.
+            const blurProgram = program(FULL_SCREEN, `#version 300 es
+                precision highp float;
+                uniform sampler2D uFrom;
+                uniform vec2 uScale;        // the part of the source that is in use
+                uniform vec2 uStep;
+                uniform float uSpread;
+                in vec2 vUv;
+                out vec4 colour;
+                vec4 take(vec2 at) {        // never from the unused part, which holds an older flower
+                    vec2 edge = 0.5 / vec2(textureSize(uFrom, 0));
+                    return textureLod(uFrom, clamp(at, edge, uScale - edge), 0.0);
+                }
+                void main() {
+                    vec2 at = vUv * uScale;
+                    vec4 sum = take(at);
+                    float total = 1.0;
+                    int reach = int(ceil(min(uSpread, 40.0) * 3.0));
+                    for (int i = 1; i <= reach; i++) {
+                        float w = exp(-0.5 * float(i * i) / (uSpread * uSpread));
+                        sum += w * (take(at + uStep * float(i)) + take(at - uStep * float(i)));
+                        total += 2.0 * w;
+                    }
+                    colour = sum / total;
+                }`);
+
+            // A flower or a fog patch, turned, enlarged and placed.
+            const PLACED = `#version 300 es
+                uniform vec2 uPage;
+                uniform vec2 uCentre;
+                uniform vec2 uTurn;         // cos and sin, times the size
+                uniform vec2 uHalf;
+                uniform vec2 uUvScale;
+                out vec2 vUv;
+                void main() {
+                    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+                    vec2 p = (corner * 2.0 - 1.0) * uHalf;
+                    vUv = corner * uUvScale;
+                    vec2 at = uCentre + vec2(p.x * uTurn.x - p.y * uTurn.y, p.x * uTurn.y + p.y * uTurn.x);
+                    gl_Position = vec4(at.x / uPage.x * 2.0 - 1.0, 1.0 - at.y / uPage.y * 2.0, 0.0, 1.0);
+                }`;
+            const flowerProgram = program(PLACED, `#version 300 es
+                precision highp float;
+                uniform sampler2D uFrom;
+                uniform float uLevel;
+                uniform float uAlpha;
+                uniform vec2 uInk;          // how much of it is white, and how much black
+                in vec2 vUv;
+                out vec4 colour;
+                void main() {
+                    float a = textureLod(uFrom, vUv, uLevel).r * uAlpha;
+                    colour = vec4(uInk * a, 0.0, a);
+                }`);
+            const fogProgram = program(PLACED, `#version 300 es
+                precision highp float;
+                uniform sampler2D uFrom;
+                uniform float uAlpha;
+                in vec2 vUv;
+                out vec4 colour;
+                void main() { colour = texture(uFrom, vUv) * uAlpha; }`);
+            const flatProgram = program(FULL_SCREEN, `#version 300 es
+                precision highp float;
+                uniform vec4 uColour;
+                out vec4 colour;
+                void main() { colour = uColour; }`);
+
+            // Fog, flowers, blur towards the edges, hue, contrast and ripples, in one go.
+            const finalProgram = program(FULL_SCREEN, `#version 300 es
                 precision highp float;
 
-                uniform sampler2D uTexture;
-                uniform sampler2D uNegativeMask;
+                uniform sampler2D uFog;
+                uniform sampler2D uFlowers;     // red white ink, green black ink, alpha where hues turn
+                uniform sampler2D uBlurred;
                 uniform vec2 uResolution;
                 uniform float uTime;
                 uniform float uStrength;
@@ -822,43 +909,44 @@ fogCanvas.width = width;
                 uniform float uNoiseAmount;
                 uniform float uHueOffsetDegrees;
                 uniform float uContrast;
+                uniform vec3 uStops;
+                uniform vec3 uStrengths;
 
-                varying vec2 vUv;
+                in vec2 vUv;
+                out vec4 colour;
 
                 const float PI = 3.141592653589793;
 
                 vec3 rgb2hsv(vec3 c) {
                     vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-                    vec4 p = mix(
-                        vec4(c.bg, K.wz),
-                        vec4(c.gb, K.xy),
-                        step(c.b, c.g)
-                    );
-                    vec4 q = mix(
-                        vec4(p.xyw, c.r),
-                        vec4(c.r, p.yzx),
-                        step(p.x, c.r)
-                    );
-
+                    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+                    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
                     float d = q.x - min(q.w, q.y);
                     float e = 1.0e-10;
-                    return vec3(
-                        abs(q.z + (q.w - q.y) / (6.0 * d + e)),
-                        d / (q.x + e),
-                        q.x
-                    );
+                    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
                 }
 
                 vec3 hsv2rgb(vec3 c) {
                     vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
-                    vec3 rgb = clamp(p - 1.0, 0.0, 1.0);
-                    return c.z * mix(vec3(1.0), rgb, c.y);
+                    return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
                 }
 
                 vec3 rotateHue(vec3 rgb, float degrees) {
                     vec3 hsv = rgb2hsv(rgb);
                     hsv.x = fract(hsv.x + degrees / 360.0);
                     return hsv2rgb(hsv);
+                }
+
+                float between(float t, float a, float b) { return clamp((t - a) / max(b - a, 1e-5), 0.0, 1.0); }
+
+                // Almost no blur in the centre, building towards the outside.
+                float blurAmount(vec2 uv) {
+                    float outer = length(uResolution * 0.5);
+                    float t = (length((uv - 0.5) * uResolution) / outer - 0.08) / 0.92;
+                    float m = 0.02 * between(t, 0.0, uStops.x);
+                    m = mix(m, uStrengths.x, between(t, uStops.x, uStops.y));
+                    m = mix(m, uStrengths.y, between(t, uStops.y, uStops.z));
+                    return mix(m, uStrengths.z, between(t, uStops.z, 1.0));
                 }
 
                 void main() {
@@ -869,15 +957,11 @@ fogCanvas.width = width;
 
                     for (int i = 0; i < 6; i++) {
                         float fi = float(i);
-                        float active = 1.0 - step(uWaveCount - 0.5, fi);
+                        float isActive = 1.0 - step(uWaveCount - 0.5, fi);
                         float centred = (fi / countMinusOne) - 0.5;
                         float angle = centred * uDirectionSpread + fi * 0.19;
                         vec2 direction = vec2(cos(angle), sin(angle));
-
-                        float wavelength = max(
-                            8.0,
-                            uWavelength * (0.76 + fi * 0.095)
-                        );
+                        float wavelength = max(8.0, uWavelength * (0.76 + fi * 0.095));
                         float waveNumber = (2.0 * PI) / wavelength;
                         float phase =
                             dot(pixel, direction) * waveNumber +
@@ -887,8 +971,8 @@ fogCanvas.width = width;
                         // The gradient of each travelling height wave gives
                         // a local refraction direction rather than moving the
                         // whole image bodily.
-                        displacement += direction * cos(phase) * active;
-                        activeTotal += active;
+                        displacement += direction * cos(phase) * isActive;
+                        activeTotal += isActive;
                     }
 
                     displacement /= max(activeTotal, 1.0);
@@ -901,282 +985,276 @@ fogCanvas.width = width;
                     );
                     displacement += irregularity * uNoiseAmount;
 
-                    vec2 sampleUv = vUv +
-                        displacement * (uStrength / uResolution);
-                    sampleUv = clamp(sampleUv, vec2(0.002), vec2(0.998));
+                    vec2 uv = clamp(vUv + displacement * (uStrength / uResolution), vec2(0.002), vec2(0.998));
 
-                    vec4 sourceColour = texture2D(uTexture, sampleUv);
-                    vec4 negativeMask = texture2D(uNegativeMask, sampleUv);
-                    float maskAmount = clamp(negativeMask.a, 0.0, 1.0);
+                    vec4 fog = texture(uFog, uv);
+                    vec4 sharp = texture(uFlowers, uv);
+                    vec4 soft = texture(uBlurred, uv) * blurAmount(uv);
 
-                    vec3 rotatedColour = rotateHue(
-                        sourceColour.rgb,
-                        uHueOffsetDegrees
-                    );
-                    vec3 finalColour = mix(
-                        sourceColour.rgb,
-                        rotatedColour,
-                        maskAmount
-                    );
+                    vec4 picture = vec4(sharp.rrr, sharp.r + sharp.g) + fog * (1.0 - sharp.r - sharp.g);
+                    picture = vec4(soft.rrr, soft.r + soft.g) + picture * (1.0 - soft.r - soft.g);
+                    float turned = clamp(soft.a + sharp.a * (1.0 - soft.a), 0.0, 1.0);
 
-                    finalColour = clamp(
-                        (finalColour - 0.5) * uContrast + 0.5,
-                        0.0,
-                        1.0
-                    );
+                    vec3 c = mix(picture.rgb, rotateHue(picture.rgb, uHueOffsetDegrees), turned);
+                    c = clamp((c - 0.5) * uContrast + 0.5, 0.0, 1.0);
+                    colour = vec4(c + texture(uFog, vUv).rgb * (1.0 - picture.a), 1.0);
+                }`);
 
-                    gl_FragColor = vec4(finalColour, sourceColour.a);
+            const emptyArray = gl.createVertexArray();
+
+            function instanced(layout) {
+                const array = gl.createVertexArray(), buffer = gl.createBuffer();
+                const stride = layout.reduce((a, b) => a + b, 0) * 4;
+                gl.bindVertexArray(array);
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+                let offset = 0;
+                layout.forEach((size, i) => {
+                    gl.enableVertexAttribArray(i);
+                    gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride, offset);
+                    gl.vertexAttribDivisor(i, 1);
+                    offset += size * 4;
+                });
+                return { array, buffer, floats: stride / 4 };
+            }
+            const lineArray = instanced([4, 1]), cornerArray = instanced([2, 4, 1]);
+
+            function target(width, height, format, levels = 1) {
+                const texture = gl.createTexture();
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                gl.texStorage2D(gl.TEXTURE_2D, levels, format, width, height);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                const frame = gl.createFramebuffer();
+                gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+                gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                return { texture, frame, width, height };
+            }
+            function discard(old) {
+                if (!old) return;
+                gl.deleteTexture(old.texture);
+                gl.deleteFramebuffer(old.frame);
+            }
+            function drawTo(to, width = to.width, height = to.height) {
+                gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
+                gl.viewport(0, 0, width, height);
+            }
+            function use(p) { gl.useProgram(p.made); return p.at; }
+            function read(texture, unit = 0) {
+                gl.activeTexture(gl.TEXTURE0 + unit);
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+            }
+
+            let fog = null, flowers = null, blurA = null, blurB = null;
+            let pen = null, penBlur = null;
+
+            function resize() {
+                const scale = outputScale();
+                const width = Math.max(2, Math.round(window.innerWidth * scale));
+                const height = Math.max(2, Math.round(window.innerHeight * scale));
+                if (flowers && flowers.width === width && flowers.height === height &&
+                    fogCanvas.width === Math.max(1, window.innerWidth) && fogCanvas.height === Math.max(1, window.innerHeight)) return;
+                fogCanvas.width = Math.max(1, window.innerWidth);
+                fogCanvas.height = Math.max(1, window.innerHeight);
+                rippleCanvas.width = width;
+                rippleCanvas.height = height;
+                [fog, flowers, blurA, blurB].forEach(discard);
+                fog = target(Math.max(2, fogCanvas.width), Math.max(2, fogCanvas.height), gl.RGBA8);
+                flowers = target(width, height, gl.RGBA8);
+                blurA = target(Math.ceil(width / 2), Math.ceil(height / 2), gl.RGBA8);
+                blurB = target(blurA.width, blurA.height, gl.RGBA8);
+            }
+
+            function blur(from, fromWidth, fromHeight, to, width, height, stepX, stepY, spread) {
+                drawTo(to, width, height);
+                const at = use(blurProgram);
+                read(from.texture);
+                gl.uniform2f(at.uScale, fromWidth / from.width, fromHeight / from.height);
+                gl.uniform2f(at.uStep, stepX, stepY);
+                gl.uniform1f(at.uSpread, Math.max(0.01, spread));
+                gl.drawArrays(gl.TRIANGLES, 0, 3);
+            }
+
+            // Draws a flower's lines once, softens them and keeps every smaller size too.
+            function buildFlower(drawing) {
+                const k = Math.min(FLOWER_DETAIL, 8192 / Math.max(drawing.width, drawing.height));
+                const width = Math.ceil(drawing.width * k), height = Math.ceil(drawing.height * k);
+                if (!pen || pen.width < width || pen.height < height) {
+                    // Roomy enough for the largest kind, so this happens once.
+                    const w = Math.max(width, pen ? pen.width : 400 * k, window.innerWidth / 2.5 * k);
+                    const h = Math.max(height, pen ? pen.height : 400 * k, window.innerHeight / 2.5 * k);
+                    discard(pen);
+                    discard(penBlur);
+                    pen = target(Math.ceil(w), Math.ceil(h), gl.R8);
+                    penBlur = target(Math.ceil(w), Math.ceil(h), gl.R8);
                 }
-            `;
 
-            const vertexShader = compileRippleShader(
-                rippleGl,
-                rippleGl.VERTEX_SHADER,
-                vertexSource
-            );
-            const fragmentShader = compileRippleShader(
-                rippleGl,
-                rippleGl.FRAGMENT_SHADER,
-                fragmentSource
-            );
+                drawTo(pen, width, height);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.enable(gl.BLEND);
+                gl.blendEquation(gl.MAX);
+                for (const [p, shape, data] of [[lineProgram, lineArray, drawing.lines], [cornerProgram, cornerArray, drawing.corners]]) {
+                    if (!data.length) continue;
+                    const at = use(p);
+                    gl.uniform1f(at.uDetail, k);
+                    gl.uniform2f(at.uSize, width, height);
+                    gl.bindVertexArray(shape.array);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, shape.buffer);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STREAM_DRAW);
+                    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, data.length / shape.floats);
+                }
+                gl.blendEquation(gl.FUNC_ADD);
+                gl.disable(gl.BLEND);
+                gl.bindVertexArray(emptyArray);
 
-            rippleProgram = rippleGl.createProgram();
-            rippleGl.attachShader(rippleProgram, vertexShader);
-            rippleGl.attachShader(rippleProgram, fragmentShader);
-            rippleGl.linkProgram(rippleProgram);
-
-            rippleGl.deleteShader(vertexShader);
-            rippleGl.deleteShader(fragmentShader);
-
-            if (!rippleGl.getProgramParameter(rippleProgram, rippleGl.LINK_STATUS)) {
-                throw new Error(
-                    `Ripple shader linking failed: ${rippleGl.getProgramInfoLog(rippleProgram)}`
-                );
+                const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
+                const picture = target(width, height, gl.R8, levels);
+                blur(pen, width, height, penBlur, width, height, 1 / pen.width, 0, FLOWER_SOFTNESS * k);
+                blur(penBlur, width, height, picture, width, height, 0, 1 / penBlur.height, FLOWER_SOFTNESS * k);
+                read(picture.texture);
+                gl.generateMipmap(gl.TEXTURE_2D);
+                picture.k = k;
+                drawing.picture = picture;
+                drawing.lines = drawing.corners = drawing.path = null;
             }
 
-            const positionBuffer = rippleGl.createBuffer();
-            rippleGl.bindBuffer(rippleGl.ARRAY_BUFFER, positionBuffer);
-            rippleGl.bufferData(
-                rippleGl.ARRAY_BUFFER,
-                new Float32Array([
-                    -1, -1,
-                     1, -1,
-                    -1,  1,
-                     1,  1
-                ]),
-                rippleGl.STATIC_DRAW
-            );
-
-            const positionLocation = rippleGl.getAttribLocation(
-                rippleProgram,
-                'aPosition'
-            );
-            rippleGl.enableVertexAttribArray(positionLocation);
-            rippleGl.vertexAttribPointer(
-                positionLocation,
-                2,
-                rippleGl.FLOAT,
-                false,
-                0,
-                0
-            );
-
-            function configureCanvasTexture(texture) {
-                rippleGl.bindTexture(rippleGl.TEXTURE_2D, texture);
-                rippleGl.texParameteri(
-                    rippleGl.TEXTURE_2D,
-                    rippleGl.TEXTURE_MIN_FILTER,
-                    rippleGl.LINEAR
-                );
-                rippleGl.texParameteri(
-                    rippleGl.TEXTURE_2D,
-                    rippleGl.TEXTURE_MAG_FILTER,
-                    rippleGl.LINEAR
-                );
-                rippleGl.texParameteri(
-                    rippleGl.TEXTURE_2D,
-                    rippleGl.TEXTURE_WRAP_S,
-                    rippleGl.CLAMP_TO_EDGE
-                );
-                rippleGl.texParameteri(
-                    rippleGl.TEXTURE_2D,
-                    rippleGl.TEXTURE_WRAP_T,
-                    rippleGl.CLAMP_TO_EDGE
-                );
+            function place(at, pageWidth, pageHeight, x, y, angle, size, halfWidth, halfHeight) {
+                gl.uniform2f(at.uPage, pageWidth, pageHeight);
+                gl.uniform2f(at.uCentre, x, y);
+                gl.uniform2f(at.uTurn, Math.cos(angle) * size, Math.sin(angle) * size);
+                gl.uniform2f(at.uHalf, halfWidth, halfHeight);
             }
 
-            rippleTexture = rippleGl.createTexture();
-            configureCanvasTexture(rippleTexture);
+            function drawFog() {
+                drawTo(fog);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                for (const step of fogQueue) {
+                    if (step.fade) {
+                        gl.uniform4f(use(flatProgram).uColour, 0, 0, 0, step.fade);
+                        gl.drawArrays(gl.TRIANGLES, 0, 3);
+                        continue;
+                    }
+                    if (step.forget) {
+                        gl.deleteTexture(step.forget.texture);
+                        step.forget.texture = null;
+                        continue;
+                    }
+                    const image = step.image;
+                    if (!image.texture) {
+                        image.texture = gl.createTexture();
+                        read(image.texture);
+                        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+                        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+                        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                    }
+                    const at = use(fogProgram);
+                    read(image.texture);
+                    place(at, fogCanvas.width, fogCanvas.height, step.x, step.y, step.angle, step.size, image.width / 2, image.height / 2);
+                    gl.uniform2f(at.uUvScale, 1, 1);
+                    gl.uniform1f(at.uAlpha, step.alpha);
+                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                }
+                fogQueue.length = 0;
+            }
 
-            const negativeMaskTexture = rippleGl.createTexture();
-            configureCanvasTexture(negativeMaskTexture);
+            function drawFlowers(shapes) {
+                const scale = flowers.width / fogCanvas.width;
+                drawTo(flowers);
+                gl.clearColor(0, 0, 0, 0);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+                gl.enable(gl.BLEND);
+                const at = use(flowerProgram);
+                for (const shape of shapes) {
+                    const drawing = shape.image, picture = drawing.picture, size = shape.scale / 2;
+                    // Every flower covers what is under it. Only a negative one marks where hues turn.
+                    if (shape.color === 'negative') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                    else gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+                    gl.uniform2f(at.uInk, shape.color === 'white' ? 1 : 0, shape.color === 'black' ? 1 : 0);
+                    read(picture.texture);
+                    place(
+                        at, fogCanvas.width, fogCanvas.height,
+                        fogCanvas.width / 2 + shape.originOffsetX, fogCanvas.height / 2 + shape.originOffsetY,
+                        shape.rotation, size, drawing.width / 2, drawing.height / 2
+                    );
+                    gl.uniform2f(at.uUvScale, drawing.width * picture.k / picture.width, drawing.height * picture.k / picture.height);
+                    gl.uniform1f(at.uLevel, Math.max(0, Math.log2(picture.k / (size * scale)) - 0.5));
+                    gl.uniform1f(at.uAlpha, shape.alpha);
+                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                }
+                gl.disable(gl.BLEND);
 
-            rippleGl.pixelStorei(rippleGl.UNPACK_FLIP_Y_WEBGL, true);
-            rippleGl.pixelStorei(
-                rippleGl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,
-                true
-            );
+                const spread = blurPassRadius * scale;      // in pixels of the half-size copy
+                blur(flowers, flowers.width, flowers.height, blurA, blurA.width, blurA.height, 1 / blurA.width, 0, spread);
+                blur(blurA, blurA.width, blurA.height, blurB, blurB.width, blurB.height, 0, 1 / blurB.height, spread);
+            }
 
-            rippleLocations = {
-                texture: rippleGl.getUniformLocation(rippleProgram, 'uTexture'),
-                negativeMask: rippleGl.getUniformLocation(
-                    rippleProgram,
-                    'uNegativeMask'
-                ),
-                resolution: rippleGl.getUniformLocation(rippleProgram, 'uResolution'),
-                time: rippleGl.getUniformLocation(rippleProgram, 'uTime'),
-                strength: rippleGl.getUniformLocation(rippleProgram, 'uStrength'),
-                wavelength: rippleGl.getUniformLocation(rippleProgram, 'uWavelength'),
-                speed: rippleGl.getUniformLocation(rippleProgram, 'uSpeed'),
-                waveCount: rippleGl.getUniformLocation(rippleProgram, 'uWaveCount'),
-                directionSpread: rippleGl.getUniformLocation(
-                    rippleProgram,
-                    'uDirectionSpread'
-                ),
-                noiseAmount: rippleGl.getUniformLocation(
-                    rippleProgram,
-                    'uNoiseAmount'
-                ),
-                hueOffsetDegrees: rippleGl.getUniformLocation(
-                    rippleProgram,
-                    'uHueOffsetDegrees'
-                ),
-                contrast: rippleGl.getUniformLocation(
-                    rippleProgram,
-                    'uContrast'
-                )
+            function draw(shapes, timeSeconds) {
+                // Nothing to draw on while the window has no size, or the graphics card is away.
+                if (!window.innerWidth || !window.innerHeight || gl.isContextLost()) {
+                    fogQueue.length = 0;
+                    return;
+                }
+                resize();
+                sanitiseRippleSettings();
+                sanitiseHueOffsetSettings();
+                gl.bindVertexArray(emptyArray);
+                drawFog();
+                drawFlowers(shapes);
+
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.viewport(0, 0, rippleCanvas.width, rippleCanvas.height);
+                const at = use(finalProgram);
+                read(fog.texture, 0);
+                read(flowers.texture, 1);
+                read(blurB.texture, 2);
+                gl.uniform1i(at.uFog, 0);
+                gl.uniform1i(at.uFlowers, 1);
+                gl.uniform1i(at.uBlurred, 2);
+                gl.uniform2f(at.uResolution, fogCanvas.width, fogCanvas.height);
+                gl.uniform1f(at.uTime, timeSeconds);
+                gl.uniform1f(at.uStrength, rippleSettings.strength);
+                gl.uniform1f(at.uWavelength, rippleSettings.wavelength);
+                gl.uniform1f(at.uSpeed, rippleSettings.speed);
+                gl.uniform1f(at.uWaveCount, rippleSettings.waveCount);
+                gl.uniform1f(at.uDirectionSpread, rippleSettings.directionSpread * Math.PI / 180);
+                gl.uniform1f(at.uNoiseAmount, rippleSettings.noiseAmount);
+                gl.uniform1f(at.uHueOffsetDegrees, hueOffsetSettings.current);
+                gl.uniform1f(at.uContrast, rippleSettings.contrast);
+                gl.uniform3f(at.uStops, blurSettings.centerHold, blurSettings.midPoint, blurSettings.outerPoint);
+                gl.uniform3f(at.uStrengths, blurSettings.midStrength, blurSettings.outerStrength, blurSettings.edgeStrength);
+                gl.drawArrays(gl.TRIANGLES, 0, 3);
+                // Nothing that is drawn into next frame may still be bound for reading.
+                read(null, 2);
+                read(null, 1);
+                read(null, 0);
+            }
+
+            return {
+                resize,
+                buildFlower,
+                draw,
+                drop(drawing) { discard(drawing.picture); drawing.picture = null; }
             };
-
-            rippleGl.useProgram(rippleProgram);
-            rippleGl.uniform1i(rippleLocations.texture, 0);
-            rippleGl.uniform1i(rippleLocations.negativeMask, 1);
-            rippleGl.clearColor(0, 0, 0, 0);
-
-            window.__rippleNegativeMaskTexture = negativeMaskTexture;
         }
 
-        function renderRippleFrame(timeSeconds) {
-            const negativeMaskTexture = window.__rippleNegativeMaskTexture;
-            if (
-                !rippleGl ||
-                !rippleProgram ||
-                !rippleTexture ||
-                !negativeMaskTexture
-            ) return;
-
-            sanitiseRippleSettings();
-            sanitiseHueOffsetSettings();
-
-            rippleGl.viewport(
-                0,
-                0,
-                rippleCanvas.width,
-                rippleCanvas.height
-            );
-            rippleGl.clear(rippleGl.COLOR_BUFFER_BIT);
-            rippleGl.useProgram(rippleProgram);
-
-            rippleGl.activeTexture(rippleGl.TEXTURE0);
-            rippleGl.bindTexture(rippleGl.TEXTURE_2D, rippleTexture);
-
-            if (
-                rippleTextureWidth !== shapesCanvas.width ||
-                rippleTextureHeight !== shapesCanvas.height
-            ) {
-                rippleGl.texImage2D(
-                    rippleGl.TEXTURE_2D,
-                    0,
-                    rippleGl.RGBA,
-                    rippleGl.RGBA,
-                    rippleGl.UNSIGNED_BYTE,
-                    shapesCanvas
-                );
-                rippleTextureWidth = shapesCanvas.width;
-                rippleTextureHeight = shapesCanvas.height;
-            } else {
-                rippleGl.texSubImage2D(
-                    rippleGl.TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    rippleGl.RGBA,
-                    rippleGl.UNSIGNED_BYTE,
-                    shapesCanvas
-                );
-            }
-
-            rippleGl.activeTexture(rippleGl.TEXTURE1);
-            rippleGl.bindTexture(rippleGl.TEXTURE_2D, negativeMaskTexture);
-
-            if (
-                negativeMaskTextureWidth !== negativeMaskCompositeCanvas.width ||
-                negativeMaskTextureHeight !== negativeMaskCompositeCanvas.height
-            ) {
-                rippleGl.texImage2D(
-                    rippleGl.TEXTURE_2D,
-                    0,
-                    rippleGl.RGBA,
-                    rippleGl.RGBA,
-                    rippleGl.UNSIGNED_BYTE,
-                    negativeMaskCompositeCanvas
-                );
-                negativeMaskTextureWidth = negativeMaskCompositeCanvas.width;
-                negativeMaskTextureHeight = negativeMaskCompositeCanvas.height;
-            } else {
-                rippleGl.texSubImage2D(
-                    rippleGl.TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    rippleGl.RGBA,
-                    rippleGl.UNSIGNED_BYTE,
-                    negativeMaskCompositeCanvas
-                );
-            }
-
-            rippleGl.uniform2f(
-                rippleLocations.resolution,
-                rippleCanvas.width,
-                rippleCanvas.height
-            );
-            rippleGl.uniform1f(rippleLocations.time, timeSeconds);
-            rippleGl.uniform1f(
-                rippleLocations.strength,
-                rippleSettings.strength
-            );
-            rippleGl.uniform1f(
-                rippleLocations.wavelength,
-                rippleSettings.wavelength
-            );
-            rippleGl.uniform1f(
-                rippleLocations.speed,
-                rippleSettings.speed
-            );
-            rippleGl.uniform1f(
-                rippleLocations.waveCount,
-                rippleSettings.waveCount
-            );
-            rippleGl.uniform1f(
-                rippleLocations.directionSpread,
-                rippleSettings.directionSpread * Math.PI / 180
-            );
-            rippleGl.uniform1f(
-                rippleLocations.noiseAmount,
-                rippleSettings.noiseAmount
-            );
-            rippleGl.uniform1f(
-                rippleLocations.hueOffsetDegrees,
-                hueOffsetSettings.current
-            );
-            rippleGl.uniform1f(
-                rippleLocations.contrast,
-                rippleSettings.contrast
-            );
-
-            rippleGl.drawArrays(rippleGl.TRIANGLE_STRIP, 0, 4);
+        if (gl) {
+            renderer = createRenderer();
+            renderer.resize();
+            window.addEventListener('resize', renderer.resize);
+            // If the graphics card drops the page (a driver update, say), start again.
+            rippleCanvas.addEventListener('webglcontextlost', event => event.preventDefault());
+            rippleCanvas.addEventListener('webglcontextrestored', () => location.reload());
+        } else {
+            document.body.insertAdjacentHTML('beforeend', '<p style="color:white;font:18px Arial;padding:80px 24px">Spiro needs WebGL 2, which this browser or graphics card does not offer.</p>');
+            throw new Error('WebGL 2 is unavailable');
         }
-
-        initialiseRippleRenderer();
 
         function refreshBlurPanelLabels() {
             blurValues.blurRadius.textContent = blurPassRadius.toFixed(2);
@@ -1239,7 +1317,7 @@ fogCanvas.width = width;
             blurSettings.outerStrength = parseFloat(blurControls.outerStrength.value);
             blurSettings.edgeStrength = parseFloat(blurControls.edgeStrength.value);
 
-            buildRadialBlurMask();
+            sanitiseBlurSettings();
             refreshBlurPanelLabels();
         }
 
@@ -1500,45 +1578,6 @@ fogCanvas.width = width;
             );
         }
 
-        const pooledShapeCanvases = [];
-
-        function acquirePooledCanvas(width, height) {
-            const roundedWidth = Math.max(2, Math.ceil(width));
-            const roundedHeight = Math.max(2, Math.ceil(height));
-
-            for (let i = pooledShapeCanvases.length - 1; i >= 0; i--) {
-                const canvas = pooledShapeCanvases[i];
-                if (
-                    canvas.width === roundedWidth &&
-                    canvas.height === roundedHeight
-                ) {
-                    pooledShapeCanvases.splice(i, 1);
-                    return canvas;
-                }
-            }
-
-            const canvas = document.createElement('canvas');
-            canvas.width = roundedWidth;
-            canvas.height = roundedHeight;
-            return canvas;
-        }
-
-        function releasePooledCanvas(canvas) {
-            if (!canvas) return;
-
-            const ctx = canvas.getContext('2d');
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.globalAlpha = 1;
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            pooledShapeCanvases.push(canvas);
-
-            // Few shapes are ever exactly the same size, so without a limit
-            // this grows by hundreds of megabytes an hour.
-            if (pooledShapeCanvases.length > 40) pooledShapeCanvases.shift();
-        }
-
         function createCentredOffscreenCanvas(
             halfWidth,
             halfHeight,
@@ -1553,9 +1592,8 @@ fogCanvas.width = width;
                 Math.ceil(halfHeight * 2 + padding * 2)
             );
 
-            const canvas = acquirePooledCanvas(width, height);
-            const ctx = canvas.getContext('2d');
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const canvas = new Drawing(width, height);
+            const ctx = canvas;
 
             return {
                 canvas,
@@ -2167,9 +2205,10 @@ fogCanvas.width = width;
  * @returns {HTMLCanvasElement} - The canvas containing the drawn nested star.
  */
  function createNestedStarImage(spikes, color) {
-    const offscreenCanvas = document.createElement('canvas');
-    offscreenCanvas.width = Math.floor(window.innerWidth / 2.5);
-    offscreenCanvas.height = Math.floor(window.innerHeight / 2.5);
+    const offscreenCanvas = new Drawing(
+        Math.floor(window.innerWidth / 2.5),
+        Math.floor(window.innerHeight / 2.5)
+    );
 
     const offscreenCtx = offscreenCanvas.getContext('2d');
     const safeSpikes = Math.max(5, Math.min(12, Math.round(spikes)));
@@ -2406,11 +2445,6 @@ fogCanvas.width = width;
 
         // Function to create and animate shapes
         function animateShapes() {
-            const shapesCanvas = document.getElementById('shapesCanvas');
-            const shapesCtx = shapesCanvas.getContext('2d');
-shapesCanvas.width = window.innerWidth;
-            shapesCanvas.height = window.innerHeight;
-
             let shapes = [];
             let rotationDirection = 1; // 1 for clockwise, -1 for counter-clockwise
             let currentVanishingOffsetX = 0;
@@ -2549,7 +2583,6 @@ shapesCanvas.width = window.innerWidth;
 
                 let shape = {
                     image: null,
-                    whiteImage: null, // Preprocessed white silhouette
                     rotation: 0,
                     scale: 0.25, // Start smaller
                     expansion: 0.032, // Increased expansion rate
@@ -2631,33 +2664,7 @@ shapesCanvas.width = window.innerWidth;
                     shape.image = createKaleidoImage(axes, shapeColor);
                 }
 
-                if (shape.color === 'white') {
-                    const whiteCanvas = acquirePooledCanvas(
-                        shape.image.width,
-                        shape.image.height
-                    );
-                    const whiteCtx = whiteCanvas.getContext('2d');
-                    whiteCtx.clearRect(0, 0, whiteCanvas.width, whiteCanvas.height);
-
-                    // Draw the original shape to the white canvas
-                    whiteCtx.drawImage(shape.image, 0, 0);
-
-                    // Use 'source-in' to overlay white while respecting the alpha channel
-                    whiteCtx.globalCompositeOperation = 'source-in';
-                    whiteCtx.fillStyle = 'white';
-                    whiteCtx.fillRect(
-                        0,
-                        0,
-                        whiteCanvas.width,
-                        whiteCanvas.height
-                    );
-
-                    // Reset the composite operation to default for future operations
-                    whiteCtx.globalCompositeOperation = 'source-over';
-
-                    shape.whiteImage = whiteCanvas; // Store the white silhouette
-                }
-
+                renderer.buildFlower(shape.image);
                 shapes.push(shape);
             }
 
@@ -2691,163 +2698,9 @@ shapesCanvas.width = window.innerWidth;
                 return getBaselineColour();
             }
 
-            function drawShapeIntoBlurBuffers(shape) {
-                const reducedScale =
-                    (shape.scale / 2) * BLUR_BUFFER_SCALE;
-
-                shapesOffscreenCtx.save();
-                shapesOffscreenCtx.translate(
-                    shapesOffscreenCanvas.width / 2 +
-                        shape.originOffsetX * BLUR_BUFFER_SCALE,
-                    shapesOffscreenCanvas.height / 2 +
-                        shape.originOffsetY * BLUR_BUFFER_SCALE
-                );
-                shapesOffscreenCtx.scale(reducedScale, reducedScale);
-                shapesOffscreenCtx.rotate(shape.rotation);
-                shapesOffscreenCtx.globalAlpha = shape.alpha;
-
-                if (
-                    shape.color === 'erase' ||
-                    shape.color === 'negative'
-                ) {
-                    shapesOffscreenCtx.globalCompositeOperation =
-                        'destination-out';
-                } else {
-                    shapesOffscreenCtx.globalCompositeOperation =
-                        'source-over';
-                }
-
-                if (shape.color === 'white') {
-                    shapesOffscreenCtx.drawImage(
-                        shape.whiteImage,
-                        -shape.image.width / 2,
-                        -shape.image.height / 2
-                    );
-                } else {
-                    shapesOffscreenCtx.drawImage(
-                        shape.image,
-                        -shape.image.width / 2,
-                        -shape.image.height / 2
-                    );
-                }
-                shapesOffscreenCtx.restore();
-
-                maskCtx.save();
-                maskCtx.translate(
-                    maskCanvas.width / 2 +
-                        shape.originOffsetX * BLUR_BUFFER_SCALE,
-                    maskCanvas.height / 2 +
-                        shape.originOffsetY * BLUR_BUFFER_SCALE
-                );
-                maskCtx.scale(reducedScale, reducedScale);
-                maskCtx.rotate(shape.rotation);
-                maskCtx.globalAlpha = shape.alpha;
-
-                if (shape.color === 'negative') {
-                    maskCtx.drawImage(
-                        shape.image,
-                        -shape.image.width / 2,
-                        -shape.image.height / 2
-                    );
-                }
-                maskCtx.restore();
-            }
-
-            function buildBlurredCopy(
-                sourceCanvas,
-                temporaryCanvas,
-                temporaryCtx
-            ) {
-                temporaryCtx.save();
-                temporaryCtx.setTransform(1, 0, 0, 1, 0, 0);
-                temporaryCtx.globalAlpha = 1;
-                temporaryCtx.globalCompositeOperation = 'source-over';
-                temporaryCtx.filter =
-                    `blur(${blurPassRadius}px)`;
-                temporaryCtx.clearRect(
-                    0,
-                    0,
-                    temporaryCanvas.width,
-                    temporaryCanvas.height
-                );
-                temporaryCtx.drawImage(sourceCanvas, 0, 0);
-                temporaryCtx.restore();
-            }
-
-            function renderRadialBlurComposite(
-                destinationCtx,
-                sharpCanvas,
-                blurredCanvas,
-                includeFog
-            ) {
-                destinationCtx.save();
-                destinationCtx.setTransform(1, 0, 0, 1, 0, 0);
-                destinationCtx.globalAlpha = 1;
-                destinationCtx.globalCompositeOperation = 'source-over';
-                destinationCtx.filter = 'none';
-                destinationCtx.clearRect(
-                    0,
-                    0,
-                    destinationCtx.canvas.width,
-                    destinationCtx.canvas.height
-                );
-
-                if (includeFog) {
-                    destinationCtx.drawImage(fogCanvas, 0, 0);
-                }
-
-                destinationCtx.imageSmoothingEnabled = true;
-                destinationCtx.drawImage(
-                    sharpCanvas,
-                    0,
-                    0,
-                    destinationCtx.canvas.width,
-                    destinationCtx.canvas.height
-                );
-
-                radialBlendCtx.save();
-                radialBlendCtx.setTransform(1, 0, 0, 1, 0, 0);
-                radialBlendCtx.globalAlpha = 1;
-                radialBlendCtx.globalCompositeOperation = 'source-over';
-                radialBlendCtx.filter = 'none';
-                radialBlendCtx.clearRect(
-                    0,
-                    0,
-                    radialBlendCanvas.width,
-                    radialBlendCanvas.height
-                );
-                radialBlendCtx.imageSmoothingEnabled = true;
-                radialBlendCtx.drawImage(
-                    blurredCanvas,
-                    0,
-                    0,
-                    radialBlendCanvas.width,
-                    radialBlendCanvas.height
-                );
-                radialBlendCtx.globalCompositeOperation = 'destination-in';
-                radialBlendCtx.drawImage(radialMaskCanvas, 0, 0);
-                radialBlendCtx.restore();
-
-                destinationCtx.drawImage(radialBlendCanvas, 0, 0);
-                destinationCtx.restore();
-            }
-
             function update(timestamp = performance.now()) {
                 updateHueOffset(timestamp);
                 updateVanishingPoint(timestamp);
-
-                shapesOffscreenCtx.clearRect(
-                    0,
-                    0,
-                    shapesOffscreenCanvas.width,
-                    shapesOffscreenCanvas.height
-                );
-                maskCtx.clearRect(
-                    0,
-                    0,
-                    maskCanvas.width,
-                    maskCanvas.height
-                );
 
                 // Update first, then remove expired shapes without splicing
                 // the array during iteration.
@@ -2866,19 +2719,13 @@ shapesCanvas.width = window.innerWidth;
                     if (shape.alpha > 0) {
                         survivingShapes.push(shape);
                     } else {
-                        releasePooledCanvas(shape.image);
-                        if (shape.whiteImage) {
-                            releasePooledCanvas(shape.whiteImage);
-                            shape.whiteImage = null;
-                        }
+                        renderer.drop(shape.image);
                         shape.image = null;
                     }
                 }
                 shapes = survivingShapes;
 
-                for (const shape of shapes) {
-                    drawShapeIntoBlurBuffers(shape);
-                }
+                const visibleShapes = shapes.slice();
 
                 if (
                     shapes.length === 0 ||
@@ -2891,44 +2738,7 @@ shapesCanvas.width = window.innerWidth;
                     createShape();
                 }
 
-                // Build one subtle blurred copy of both the shapes layer and
-                // the difference-mask layer, then blend each back over the
-                // sharp version with the radial blur mask.
-                buildBlurredCopy(
-                    shapesOffscreenCanvas,
-                    blurShapesTempCanvas,
-                    blurShapesTempCtx
-                );
-                buildBlurredCopy(
-                    maskCanvas,
-                    blurMaskTempCanvas,
-                    blurMaskTempCtx
-                );
-
-                renderRadialBlurComposite(
-                    compositeCtx,
-                    shapesOffscreenCanvas,
-                    blurShapesTempCanvas,
-                    true
-                );
-
-                shapesCtx.filter = 'none';
-                shapesCtx.clearRect(
-                    0,
-                    0,
-                    shapesCanvas.width,
-                    shapesCanvas.height
-                );
-                shapesCtx.drawImage(compositeCanvas, 0, 0);
-
-                renderRadialBlurComposite(
-                    negativeMaskCompositeCtx,
-                    maskCanvas,
-                    blurMaskTempCanvas,
-                    false
-                );
-
-                renderRippleFrame(timestamp * 0.001);
+                renderer.draw(visibleShapes, timestamp * 0.001);
 
                 if (secretPanel.classList.contains('visible')) {
                     refreshBlurPanelLabels();
@@ -2941,12 +2751,6 @@ shapesCanvas.width = window.innerWidth;
             update();
 
             window.addEventListener('resize', () => {
-                shapesCanvas.width = rippleCanvas.width = window.innerWidth;
-                shapesCanvas.height = rippleCanvas.height = window.innerHeight;
-                rippleTextureWidth = 0;
-                rippleTextureHeight = 0;
-                negativeMaskTextureWidth = 0;
-                negativeMaskTextureHeight = 0;
                 previousUpdateTimestamp = null;
             });
         }
@@ -2968,13 +2772,6 @@ shapesCanvas.width = window.innerWidth;
             newFogDelay: 250,
             hueShift: 2
         };
-
-        function resizeFogCanvas() {
-            fogCanvas.width = window.innerWidth;
-            fogCanvas.height = window.innerHeight;
-        }
-        resizeFogCanvas();
-        window.addEventListener('resize', resizeFogCanvas);
 
         class BokehFog {
             constructor(hue, clockwise = true) {
@@ -3085,6 +2882,8 @@ shapesCanvas.width = window.innerWidth;
 
                     if (this.opacity > 0) {
                         requestAnimationFrame(animate);
+                    } else {
+                        fogCtx.forget(this.bokehImage);
                     }
                 };
                 requestAnimationFrame(animate);
