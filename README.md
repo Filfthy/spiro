@@ -12,7 +12,7 @@ Everything is in `index.html`. No libraries, no downloads, no tracking.
 
 Free to watch and free to use, at home, on streams, at parties or at events.
 
-If you use it at a commercial event, you MUST show a visible credit with this link, on the screen, a poster or the event page: "Visuals by BugVictim, https://youtu.be/-TLTq6RsAHU"
+If you use it at a commercial event, you MUST show a clearly legible credit with this link, on the screen, a poster or the event page: "Visuals by BugVictim, https://youtu.be/-TLTq6RsAHU"
 
 Please leave a comment on that video saying how you used it. I'd love to hear!
 
